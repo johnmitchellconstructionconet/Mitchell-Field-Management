@@ -332,6 +332,9 @@ button.task-tag-chip[aria-pressed="true"] { background:#f1e7d6; border-color:#b1
 .field-fullscreen-stage img,.field-fullscreen-page canvas { display:block; margin:0 auto; }
 .field-fullscreen-page { width:max-content; min-width:100%; padding:6px; }
 .field-fullscreen-message { text-align:center; padding:14px; }
+.doc-status.reviewed { background:#e9efe4; color:#3e5639; }
+.doc-btn.review-delete { color:#9a392d; }
+.doc-actions.review-heading-actions { margin:0; }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.0.4/dist/tesseract.min.js"></script>
@@ -810,7 +813,7 @@ function xm(e){const t=(e||"").replace("#","");if(t.length!==6)return!0;const n=
   if(e&&!internal&&!adm)return r.jsx(vm,{jobId:e,onTeamLogin:()=>{try{sessionStorage.setItem("snaglist_admin","1")}catch(_e){}setAdm(!0)}});
   return r.jsx(Sm,{openJobId:internal||adm?e:null,initialTab:internal?tab:"dashboard",initialItem:internal?params.get("item"):null})
 }/*SNAG-PUBLIC-START*/
-const SNAG_BUILD="2026-12-04.8";
+const SNAG_BUILD="2026-12-04.9";
 const SNAG_DIR_ID="__company_directory__";
 /* Clean-up: an earlier build published company names to a hidden public record. That is no longer used, so remove it. */
 async function snagRemoveDirectory(){
@@ -2128,6 +2131,7 @@ const reviewStatuses = {
   in_review: "In review",
   changes_requested: "Changes requested",
   approved: "Approved for release",
+  reviewed: "Reviewed",
   released: "Field ready"
 };
 const reviewKinds = {
@@ -2141,6 +2145,10 @@ const reviewEvents = {
   comment: "Review comment",
   changes: "Requested changes",
   approve: "Approved revision",
+  reviewed: "Marked reviewed",
+  reopen: "Reopened review",
+  delete: "Moved to Recently Deleted",
+  restore: "Restored to Document Review",
   release: "Released to field"
 };
 
@@ -2232,6 +2240,7 @@ function ReviewSubmission({initial, categories, members, onSave, onClose, busy, 
 
 function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, onRelease, onSeedCategories, initialPackage, onBack}) {
   const [packages, setPackages] = z.useState([]);
+  const [showDeleted,setShowDeleted]=z.useState(false);
   const [filter, setFilter] = z.useState("all");
   const [query, setQuery] = z.useState("");
   const [selected, setSelected] = z.useState(initialPackage||null);
@@ -2257,6 +2266,7 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
   const active = viewRevision && viewRevision !== latest?.revision
     ? revisions.find(item => item.revision === viewRevision) : latest;
   const isLatest = !!active && active.revision === latest?.revision;
+  const canComment=isLatest&&!["reviewed","released"].includes(active.status);
   const releaseRoutes=active?.history.find(event=>event.action==="release")?.destinations;
   const destination=(file,slot)=>{
     const route=releaseRoutes?.[slot]||releaseDestination(file);
@@ -2270,7 +2280,7 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
     setLoading(true);
     setError("");
     try {
-      const result = await forJob("list");
+      const result = await forJob(showDeleted?"trash":"list");
       if (ticket === listRequest.current) {
         setPackages(result);
         setBlocked(false);
@@ -2287,16 +2297,16 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
   z.useEffect(() => {
     refresh();
     return () => { ++listRequest.current; };
-  }, [projectId]);
+  }, [projectId,showDeleted]);
   z.useEffect(() => {
     let current = true;
     setRevisions([]);
     setHistoryError("");
-    if (selected) forJob("history", {package_id: selected}).then(result => {
+    if (selected&&!showDeleted) forJob("history", {package_id: selected}).then(result => {
       if (current) setRevisions(result);
     }).catch(failure => { if (current) setHistoryError(failure.message); });
     return () => { current = false; };
-  }, [projectId, selected, latest?.revision, latest?.seq]);
+  }, [projectId, selected, showDeleted, latest?.revision, latest?.seq]);
 
   const run = async (operation, setFailure = setError) => {
     if (lock.current) return;
@@ -2316,6 +2326,13 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
     setNote("");
     setError("");
     setFeedback("");
+  };
+  const toggleDeleted=()=>{
+    select(null);
+    setPackages([]);
+    setFilter("all");
+    setQuery("");
+    setShowDeleted(value=>!value);
   };
   const merge = item => setPackages(list => [item, ...list.filter(entry => entry.package_id !== item.package_id)]);
   const submit = values => run(async () => {
@@ -2349,6 +2366,13 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
     const updated = await forJob(action, {package_id: latest.package_id,
       revision: latest.revision, seq: latest.seq, note,...(destinations?{destinations}:{})});
     if(action==="release") setReleaseOpen(false);
+    if(action==="delete"||action==="restore"){
+      setPackages(list=>list.filter(item=>item.package_id!==updated.package_id));
+      select(null);
+      setFeedback(reviewEvents[action]+".");
+      if(action==="delete")onBack?.();
+      return;
+    }
     merge(updated);
     setNote("");
     setFeedback(action === "release" ? "The package is field ready in Specs & Drawings." : reviewEvents[action] + ".");
@@ -2376,18 +2400,21 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
   return r.jsxs("section", {className: "doc-review", children: [
     r.jsxs("header", {className: "doc-heading", children: [
       r.jsxs("div", {children: [r.jsx("h1", {children: "Document Review"}),
-        r.jsx("p", {children: onBack?project.name:"Review drawings, specs, and documents before issuing them to the field."})]}),
+        r.jsx("p", {children: onBack?project.name:"Review drawings, specs, and documents. Release them to the field when needed."})]}),
       onBack?r.jsx("button",{className:"doc-btn",autoFocus:true,disabled:busy,onClick:onBack,children:"Back to Work Center"}):
-        r.jsx("button", {className: "doc-btn primary", disabled: busy || loading || blocked,
-          onClick: () => newForm(null), children: "New review package"})
+        r.jsxs("div",{className:"doc-actions review-heading-actions",children:[
+          r.jsx("button",{className:"doc-btn",disabled:busy,onClick:toggleDeleted,children:showDeleted?"Back to reviews":"Recently Deleted"}),
+          !showDeleted&&r.jsx("button", {className: "doc-btn primary", disabled: busy || loading || blocked,
+            onClick: () => newForm(null), children: "New review package"})
+        ]})
     ]}),
-    !onBack&&r.jsx("div", {className: "doc-stats", "aria-label": "Filter by review status", children:
+    !onBack&&!showDeleted&&r.jsx("div", {className: "doc-stats", "aria-label": "Filter by review status", children:
       Object.entries(reviewStatuses).map(([key, label]) => r.jsxs("button", {
         type: "button", "aria-pressed": filter === key, onClick: () => setFilter(filter === key ? "all" : key),
         children: [r.jsx("span", {children: label}), r.jsx("strong", {children: packages.filter(item => item.status === key).length})]
       }, key))
     }),
-    !categories.length && !blocked && !loading && r.jsxs("div", {className: "doc-setup", children: [
+    !showDeleted&&!categories.length && !blocked && !loading && r.jsxs("div", {className: "doc-setup", children: [
       r.jsx("span", {children: "Set up Specs & Drawings categories to route individual files to the field."}),
       r.jsx("button", {className: "doc-btn", disabled: busy, onClick: () => run(onSeedCategories), children: "Set up categories"})
     ]}),
@@ -2395,24 +2422,28 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
     feedback && r.jsx("p", {role: "status", className: "doc-feedback", children: feedback}),
     r.jsxs("div", {className: onBack?"doc-layout doc-focused":"doc-layout", children: [
       !onBack&&r.jsxs("div", {className: "doc-card doc-queue", children: [
-        r.jsx("h2", {children: "Review queue"}),
+        r.jsx("h2", {children: showDeleted?"Recently Deleted":"Review queue"}),
         r.jsxs("div", {className: "doc-controls", children: [
           r.jsx("input", {type: "search", placeholder: "Find a package or file", "aria-label": "Find a package or file", value: query, onChange: e => setQuery(e.target.value)}),
           r.jsx("button", {className: "doc-btn", onClick: refresh, disabled: busy || loading, children: "Refresh"})
         ]}),
-        r.jsxs("div", {className: "doc-choices", children: [
-          r.jsx("button", {className: "doc-btn", "aria-pressed": filter === "all", onClick: () => setFilter("all"), children: "All packages"}),
-          r.jsx("button", {className: "doc-btn", "aria-pressed": filter === "mine", onClick: () => setFilter("mine"), children: "Assigned to me"})
+        !showDeleted&&r.jsxs("div", {className: "doc-choices", children: [
+          r.jsx("button", {className: "doc-btn",disabled:busy,"aria-pressed": filter === "all", onClick: () => setFilter("all"), children: "All packages"}),
+          r.jsx("button", {className: "doc-btn",disabled:busy,"aria-pressed": filter === "mine", onClick: () => setFilter("mine"), children: "Assigned to me"})
         ]}),
         loading && r.jsx("p", {role: "status", className: "doc-muted", children: "Loading review packages…"}),
-        !loading && !blocked && !visible.length && r.jsx("p", {className: "doc-muted", children: packages.length ? "No packages match this view." : "No review packages yet."}),
+        !loading && !blocked && !visible.length && r.jsx("p", {className: "doc-muted", children: packages.length?"No packages match this view.":showDeleted?"No deleted packages.":"No review packages yet."}),
         visible.map(item => r.jsxs("button", {className: "doc-package", type: "button", "aria-pressed": selected === item.package_id,
           disabled: busy, onClick: () => select(item.package_id), children: [
             r.jsx("strong", {children: item.title}), status(item.status),
             r.jsx("span", {className: "doc-muted", children: "Rev " + item.revision + " · " + item.files.length + (item.files.length === 1 ? " file" : " files")})
           ]}, item.package_id))
       ]}),
-      r.jsx("div", {className: "doc-card doc-details", children: active ? r.jsxs(r.Fragment, {children: [
+      r.jsx("div", {className: "doc-card doc-details", children: showDeleted&&latest?r.jsxs(r.Fragment,{children:[
+        r.jsx("h2",{children:latest.title}),
+        r.jsx("p",{className:"doc-muted",children:"Deleted "+reviewDate(latest.deleted_at)}),
+        r.jsx("button",{className:"doc-btn primary",disabled:busy,onClick:()=>change("restore"),children:"Restore package"})
+      ]}):active&&!showDeleted ? r.jsxs(r.Fragment, {children: [
         r.jsxs("div", {className: "doc-detail-heading", children: [r.jsx("h2", {children: active.title}), status(active.status)]}),
         r.jsxs("div", {className: "doc-controls", children: [
           reviewField("Revision", r.jsx("select", {disabled: busy, value: active.revision, onChange: e => setViewRevision(Number(e.target.value)),
@@ -2429,16 +2460,21 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
             r.jsx("div", {className: "doc-muted", children: destination(file,slot)})]}),
           r.jsx("button", {className: "doc-btn", onClick: () => showFile(slot), disabled: busy, children: "Open file"})
         ]}, slot)),
-        isLatest && active.status !== "released" && reviewField("Review note", r.jsx("textarea", {
+        canComment && reviewField("Review note", r.jsx("textarea", {
           rows: 3, maxLength: 4000, placeholder: "Include the sheet or page number when it helps.", value: note, onChange: e => setNote(e.target.value)
         })),
         isLatest && r.jsxs("div", {className: "doc-actions", children: [
-          active.status !== "released" && r.jsx("button", {className: "doc-btn", disabled: busy || !note.trim(), onClick: () => change("comment"), children: "Add comment"}),
+          canComment && r.jsx("button", {className: "doc-btn", disabled: busy || !note.trim(), onClick: () => change("comment"), children: "Add comment"}),
+          ["in_review","approved"].includes(active.status)&&r.jsx("button",{className:"doc-btn",disabled:busy,onClick:()=>change("reviewed"),children:"Mark reviewed"}),
+          active.status==="reviewed"&&r.jsx("button",{className:"doc-btn",disabled:busy,onClick:()=>change("reopen"),children:"Reopen review"}),
           ["in_review","approved"].includes(active.status) && r.jsx("button", {className: "doc-btn", disabled: busy || !note.trim(), onClick: () => change("changes"), children: "Request changes"}),
-          active.status === "in_review" && r.jsx("button", {className: "doc-btn primary", disabled: busy, onClick: () => change("approve"), children: "Approve revision"}),
+          active.status === "in_review" && r.jsx("button", {className: "doc-btn primary", disabled: busy, onClick: () => change("approve"), children: "Approve for release"}),
           active.status === "approved" && r.jsx("button", {className: "doc-btn primary", disabled: busy, onClick:()=>{setReleaseError("");setReleaseOpen(true)},children:"Release to field"}),
-          ["changes_requested","released"].includes(active.status) && r.jsx("button", {className: "doc-btn", disabled: busy, onClick: () => newForm(active), children: "Submit new revision"}),
-          active.status === "released" && r.jsx("button", {className: "doc-btn primary", disabled: busy, onClick: onSpecs, children: "Open Specs & Drawings"})
+          ["changes_requested","released","reviewed"].includes(active.status) && r.jsx("button", {className: "doc-btn", disabled: busy, onClick: () => newForm(active), children: "Submit new revision"}),
+          active.status === "released" && r.jsx("button", {className: "doc-btn primary", disabled: busy, onClick: onSpecs, children: "Open Specs & Drawings"}),
+          r.jsx("button",{className:"doc-btn review-delete",disabled:busy,children:"Delete package",onClick:()=>{
+            if(window.confirm("Move this package and its review history to Recently Deleted? Released field files stay in Specs & Drawings."))change("delete");
+          }})
         ]}),
         r.jsx("h3", {children: "Review history"}),
         r.jsx("ol", {className: "doc-history", children: [...active.history].reverse().map((event, index) =>
@@ -2446,7 +2482,7 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
             r.jsx("div", {className: "doc-muted", children: event.by + " · " + reviewDate(event.at)}),
             event.note && r.jsx("p", {children: event.note})]}, index))
         })
-      ]}) : r.jsx("p", {className: "doc-muted", children: loading?"Loading review package…":onBack?"This package is no longer available.":"Select a package to see its files, decisions, and revision history."})})
+      ]}) : r.jsx("p", {className: "doc-muted", children: loading?"Loading review package…":onBack?"This package is no longer available.":showDeleted?"Select a package to restore it.":"Select a package to see its files, decisions, and revision history."})})
     ]}),
     form && r.jsx(ReviewSubmission, {initial: form.initial, categories, members, onSave: submit,
       onClose: () => setForm(null), busy, error: formError}),
