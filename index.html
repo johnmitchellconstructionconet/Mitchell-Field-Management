@@ -331,9 +331,9 @@ button.task-tag-chip[aria-pressed="true"] { background:#f1e7d6; border-color:#b1
 .doc-status.reviewed { background:#e9efe4; color:#3e5639; }
 .doc-btn.review-delete { color:#9a392d; }
 .doc-actions.review-heading-actions { margin:0; }
-  .trade-touch-select {display:none}
+  .trade-suggestions {max-height:220px;overflow-y:auto;overscroll-behavior:contain}
   @media (any-pointer:coarse) {
-    .trade-touch-select {display:block;margin-bottom:6px;min-height:44px}
+    .trade-suggestions {max-height:none;overflow-y:visible}
   }
 </style>
 
@@ -812,7 +812,7 @@ function xm(e){const t=(e||"").replace("#","");if(t.length!==6)return!0;const n=
   if(e&&!internal&&!adm)return r.jsx(vm,{jobId:e,onTeamLogin:()=>{try{sessionStorage.setItem("snaglist_admin","1")}catch(_e){}setAdm(!0)}});
   return r.jsx(Sm,{openJobId:internal||adm?e:null,initialTab:internal?tab:"dashboard",initialItem:internal?params.get("item"):null})
 }/*SNAG-PUBLIC-START*/
-const SNAG_BUILD="2026-12-08.3";
+const SNAG_BUILD="2026-12-08.4";
 const SNAG_DIR_ID="__company_directory__";
 /* Clean-up: an earlier build published company names to a hidden public record. That is no longer used, so remove it. */
 async function snagRemoveDirectory(){
@@ -1176,14 +1176,13 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
   const terms = query.split(/\s+/).filter(Boolean);
   const isSelected = name => selected.some(trade => trade.toLowerCase() === name.toLowerCase());
   const rank = name => name.toLowerCase().startsWith(query) ? 0 : 1;
-  const available = knownTrades.filter(name => !isSelected(name)).sort((a,b) => a.localeCompare(b));
-  const matches = available.filter(name => {
+  const options = knownTrades.filter(name => {
     const searchable = (name + " " + (tradeTypes.get(name.toLowerCase()) || "")).toLowerCase();
-    return terms.every(term => searchable.includes(term));
-  }).sort((a,b) => rank(a)-rank(b) || a.localeCompare(b)).slice(0,10);
-  const exact = knownTrades.find(name => name.toLowerCase() === query);
-  const canAdd = !!query && !isSelected(query);
-  const expanded = open && matches.length > 0;
+    return !isSelected(name) && terms.every(term => searchable.includes(term));
+  }).sort((a,b) => rank(a)-rank(b) || a.localeCompare(b)).slice(0,10).map(name=>({name,custom:false}));
+  const exact = knownTrades.some(name => name.toLowerCase() === query);
+  if (query && !exact && !isSelected(query)) options.push({name:draft.trim(),custom:true});
+  const expanded = open && options.length > 0;
 
   const add = name => {
     const trade = name.trim();
@@ -1223,75 +1222,66 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
           },name);
         })
       }),
-      available.length>0 && r.jsxs("select",{
-        className:"trade-touch-select","aria-label":"Choose a trade",value:"",
-        onChange:event=>add(event.target.value),
-        children:[
-          r.jsx("option",{value:"",disabled:true,children:"Choose a trade"}),
-          ...available.map(name=>{
-            const type=tradeTypes.get(name.toLowerCase());
-            return r.jsx("option",{value:name,children:type?name+" · "+type:name},name);
-          })
-        ]
+      r.jsx("input",{
+        value:draft,"aria-label":label,autoComplete:"off",autoCorrect:"off",spellCheck:false,
+        placeholder:"Type company or trade",
+        role:"combobox","aria-autocomplete":"list","aria-expanded":expanded,"aria-controls":expanded?listId:undefined,
+        "aria-activedescendant":expanded&&highlight>=0&&highlight<options.length?listId+"-"+highlight:undefined,
+        onChange:event=>{setDraft(event.target.value);setHighlight(-1);setOpen(true);},
+        onFocus:()=>setOpen(true),onClick:()=>setOpen(true),
+        onKeyDown:event=>{
+          if(event.nativeEvent.isComposing)return;
+          if(event.key==="Escape"&&open){event.stopPropagation();setOpen(false);setHighlight(-1);return;}
+          if((event.key==="ArrowDown"||event.key==="ArrowUp")&&options.length){
+            event.preventDefault();setOpen(true);
+            const step=event.key==="ArrowDown"?1:-1;
+            const next=highlight<0?(step===1?0:options.length-1):(highlight+step+options.length)%options.length;
+            setHighlight(next);
+            requestAnimationFrame(()=>document.getElementById(listId+"-"+next)?.scrollIntoView({block:"nearest"}));
+            return;
+          }
+          if(event.key==="Enter"&&expanded){
+            event.preventDefault();
+            // Prefer a directory match unless the custom option was highlighted.
+            const option=options[highlight] || (query?options[0]:null);
+            if(option) add(option.name);
+          }
+        },
+        style:{minWidth:0,fontSize:16,width:"100%"}
       }),
-      r.jsxs("div",{style:{display:"flex",gap:6},children:[
-        r.jsx("input",{
-          value:draft,"aria-label":label,autoComplete:"off",placeholder:"Search company or trade",
-          role:"combobox","aria-autocomplete":"list","aria-expanded":expanded,"aria-controls":expanded?listId:undefined,
-          "aria-activedescendant":expanded&&highlight>=0&&highlight<matches.length?listId+"-"+highlight:undefined,
-          onChange:event=>{setDraft(event.target.value);setHighlight(-1);setOpen(true);},
-          onFocus:()=>setOpen(true),onClick:()=>setOpen(true),
-          onKeyDown:event=>{
-            if(event.nativeEvent.isComposing)return;
-            if(event.key==="Escape"&&open){event.stopPropagation();setOpen(false);setHighlight(-1);return;}
-            if((event.key==="ArrowDown"||event.key==="ArrowUp")&&matches.length){
-              event.preventDefault();setOpen(true);
-              const step=event.key==="ArrowDown"?1:-1;
-              const next=highlight<0?(step===1?0:matches.length-1):(highlight+step+matches.length)%matches.length;
-              setHighlight(next);
-              document.getElementById(listId+"-"+next)?.scrollIntoView({block:"nearest"});
-              return;
-            }
-            if(event.key==="Enter"){
-              event.preventDefault();
-              if(expanded&&matches[highlight]) add(matches[highlight]);
-              else if(canAdd) add(exact || draft);
-            }
-          },
-          style:{minWidth:0,fontSize:14}
-        }),
-        r.jsx("button",{
-          type:"button",className:"doc-btn","aria-label":"Add trade name",
-          disabled:!canAdd,onClick:()=>add(exact || draft),children:"Add"
-        })
-      ]}),
       expanded && r.jsx("div",{
-        id:listId,role:"listbox","aria-label":"Trade suggestions",
-        style:{marginTop:5,background:s.card,border:`1px solid ${s.line}`,borderRadius:9,
-          maxHeight:180,overflowY:"auto",overscrollBehavior:"contain"},
-        children:matches.map((name,index)=>{
+        id:listId,className:"trade-suggestions",role:"listbox","aria-label":"Trade suggestions",
+        style:{marginTop:5,background:s.card,border:`1px solid ${s.line}`,borderRadius:9},
+        children:options.map(({name,custom},index)=>{
           const tradeType=tradeTypes.get(name.toLowerCase());
           return r.jsxs("button",{
             type:"button",role:"option",id:listId+"-"+index,"aria-selected":highlight===index,
             onClick:()=>add(name),
             // Commit a touch before iOS can move the form as the keyboard closes.
             onPointerDown:event=>{
+              // Keep the input focused during the press. Vertical swipes can still scroll.
+              if (event.isPrimary && event.button===0) event.preventDefault();
               if (event.pointerType==="touch" && event.isPrimary) {
-                tradeTap.current={id:event.pointerId,x:event.clientX,y:event.clientY};
+                tradeTap.current={name,id:event.pointerId,x:event.clientX,y:event.clientY};
               }
             },
             onPointerUp:event=>{
               const tap=tradeTap.current;
               if (!tap || tap.id!==event.pointerId) return;
               tradeTap.current=null;
-              if (Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<10) add(name);
+              if (tap.name===name && Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<10) {
+                const input=picker.current?.querySelector('input[role="combobox"]');
+                add(name);
+                input?.blur();
+              }
             },
             onPointerCancel:event=>{
               if (tradeTap.current?.id===event.pointerId) tradeTap.current=null;
             },
             style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,width:"100%",textAlign:"left",padding:"11px 12px",minHeight:44,
               touchAction:"pan-y",borderRadius:0,background:highlight===index?s.mist:"transparent",color:s.ink,borderBottom:`1px solid ${s.line}`,fontWeight:600},
-            children:[r.jsx("span",{children:name}),tradeType && r.jsx("span",{style:{color:s.taupe,fontSize:12,fontWeight:400},children:tradeType})]
+            children:[r.jsx("span",{style:{overflowWrap:"anywhere",minWidth:0},children:custom?`Add “${name}” as a trade`:name}),
+              tradeType && r.jsx("span",{style:{color:s.taupe,fontSize:12,fontWeight:400},children:tradeType})]
           },name);
         })
       })
