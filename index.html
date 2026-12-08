@@ -331,6 +331,10 @@ button.task-tag-chip[aria-pressed="true"] { background:#f1e7d6; border-color:#b1
 .doc-status.reviewed { background:#e9efe4; color:#3e5639; }
 .doc-btn.review-delete { color:#9a392d; }
 .doc-actions.review-heading-actions { margin:0; }
+  .trade-touch-select {display:none}
+  @media (any-pointer:coarse) {
+    .trade-touch-select {display:block;margin-bottom:6px;min-height:44px}
+  }
 </style>
 
 </head>
@@ -808,7 +812,7 @@ function xm(e){const t=(e||"").replace("#","");if(t.length!==6)return!0;const n=
   if(e&&!internal&&!adm)return r.jsx(vm,{jobId:e,onTeamLogin:()=>{try{sessionStorage.setItem("snaglist_admin","1")}catch(_e){}setAdm(!0)}});
   return r.jsx(Sm,{openJobId:internal||adm?e:null,initialTab:internal?tab:"dashboard",initialItem:internal?params.get("item"):null})
 }/*SNAG-PUBLIC-START*/
-const SNAG_BUILD="2026-12-08.2";
+const SNAG_BUILD="2026-12-08.3";
 const SNAG_DIR_ID="__company_directory__";
 /* Clean-up: an earlier build published company names to a hidden public record. That is no longer used, so remove it. */
 async function snagRemoveDirectory(){
@@ -1162,6 +1166,7 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
   const [highlight, setHighlight] = z.useState(-1);
   const listId = z.useId();
   const picker = z.useRef(null);
+  const tradeTap = z.useRef(null);
   const selected = Array.isArray(value) ? value : value ? [value] : [];
   const tradeTypes = new Map(companies.map(company => [company.name?.trim().toLowerCase(), company.tradeType]));
   const knownTrades = [...new Map([...companies.map(company => company.name), ...allTrades]
@@ -1171,9 +1176,10 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
   const terms = query.split(/\s+/).filter(Boolean);
   const isSelected = name => selected.some(trade => trade.toLowerCase() === name.toLowerCase());
   const rank = name => name.toLowerCase().startsWith(query) ? 0 : 1;
-  const matches = knownTrades.filter(name => {
+  const available = knownTrades.filter(name => !isSelected(name)).sort((a,b) => a.localeCompare(b));
+  const matches = available.filter(name => {
     const searchable = (name + " " + (tradeTypes.get(name.toLowerCase()) || "")).toLowerCase();
-    return !isSelected(name) && terms.every(term => searchable.includes(term));
+    return terms.every(term => searchable.includes(term));
   }).sort((a,b) => rank(a)-rank(b) || a.localeCompare(b)).slice(0,10);
   const exact = knownTrades.find(name => name.toLowerCase() === query);
   const canAdd = !!query && !isSelected(query);
@@ -1198,7 +1204,9 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
 
   return r.jsxs("div",{
     ref:picker, style:{position:"relative"},
-    onBlur:event=>{if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);},
+    onBlur:event=>{
+      if (!tradeTap.current && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    },
     children:[
       selected.length>0 && r.jsx("div",{
         style:{display:"flex",gap:5,flexWrap:"wrap",marginBottom:6},
@@ -1214,6 +1222,17 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
             ]
           },name);
         })
+      }),
+      available.length>0 && r.jsxs("select",{
+        className:"trade-touch-select","aria-label":"Choose a trade",value:"",
+        onChange:event=>add(event.target.value),
+        children:[
+          r.jsx("option",{value:"",disabled:true,children:"Choose a trade"}),
+          ...available.map(name=>{
+            const type=tradeTypes.get(name.toLowerCase());
+            return r.jsx("option",{value:name,children:type?name+" · "+type:name},name);
+          })
+        ]
       }),
       r.jsxs("div",{style:{display:"flex",gap:6},children:[
         r.jsx("input",{
@@ -1253,9 +1272,25 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
         children:matches.map((name,index)=>{
           const tradeType=tradeTypes.get(name.toLowerCase());
           return r.jsxs("button",{
-            type:"button",role:"option",id:listId+"-"+index,"aria-selected":highlight===index,onClick:()=>add(name),
+            type:"button",role:"option",id:listId+"-"+index,"aria-selected":highlight===index,
+            onClick:()=>add(name),
+            // Commit a touch before iOS can move the form as the keyboard closes.
+            onPointerDown:event=>{
+              if (event.pointerType==="touch" && event.isPrimary) {
+                tradeTap.current={id:event.pointerId,x:event.clientX,y:event.clientY};
+              }
+            },
+            onPointerUp:event=>{
+              const tap=tradeTap.current;
+              if (!tap || tap.id!==event.pointerId) return;
+              tradeTap.current=null;
+              if (Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<10) add(name);
+            },
+            onPointerCancel:event=>{
+              if (tradeTap.current?.id===event.pointerId) tradeTap.current=null;
+            },
             style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,width:"100%",textAlign:"left",padding:"11px 12px",minHeight:44,
-              borderRadius:0,background:highlight===index?s.mist:"transparent",color:s.ink,borderBottom:`1px solid ${s.line}`,fontWeight:600},
+              touchAction:"pan-y",borderRadius:0,background:highlight===index?s.mist:"transparent",color:s.ink,borderBottom:`1px solid ${s.line}`,fontWeight:600},
             children:[r.jsx("span",{children:name}),tradeType && r.jsx("span",{style:{color:s.taupe,fontSize:12,fontWeight:400},children:tradeType})]
           },name);
         })
