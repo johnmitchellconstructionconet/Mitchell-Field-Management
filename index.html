@@ -808,7 +808,7 @@ function xm(e){const t=(e||"").replace("#","");if(t.length!==6)return!0;const n=
   if(e&&!internal&&!adm)return r.jsx(vm,{jobId:e,onTeamLogin:()=>{try{sessionStorage.setItem("snaglist_admin","1")}catch(_e){}setAdm(!0)}});
   return r.jsx(Sm,{openJobId:internal||adm?e:null,initialTab:internal?tab:"dashboard",initialItem:internal?params.get("item"):null})
 }/*SNAG-PUBLIC-START*/
-const SNAG_BUILD="2026-12-08.1";
+const SNAG_BUILD="2026-12-08.2";
 const SNAG_DIR_ID="__company_directory__";
 /* Clean-up: an earlier build published company names to a hidden public record. That is no longer used, so remove it. */
 async function snagRemoveDirectory(){
@@ -1159,23 +1159,33 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
   const accent = We().accentColor || s.gold;
   const [draft, setDraft] = z.useState("");
   const [open, setOpen] = z.useState(false);
-  const input = z.useRef(null);
+  const [highlight, setHighlight] = z.useState(-1);
+  const listId = z.useId();
   const picker = z.useRef(null);
   const selected = Array.isArray(value) ? value : value ? [value] : [];
-  const knownTrades = [...new Set([...companies.map(company => company.name), ...allTrades])];
+  const tradeTypes = new Map(companies.map(company => [company.name?.trim().toLowerCase(), company.tradeType]));
+  const knownTrades = [...new Map([...companies.map(company => company.name), ...allTrades]
+    .filter(name => typeof name === "string" && name.trim())
+    .map(name => [name.trim().toLowerCase(), name.trim()]).reverse()).values()];
   const query = draft.trim().toLowerCase();
+  const terms = query.split(/\s+/).filter(Boolean);
   const isSelected = name => selected.some(trade => trade.toLowerCase() === name.toLowerCase());
-  const matches = knownTrades.filter(name => name.toLowerCase().includes(query) && !isSelected(name)).slice(0,10);
+  const rank = name => name.toLowerCase().startsWith(query) ? 0 : 1;
+  const matches = knownTrades.filter(name => {
+    const searchable = (name + " " + (tradeTypes.get(name.toLowerCase()) || "")).toLowerCase();
+    return !isSelected(name) && terms.every(term => searchable.includes(term));
+  }).sort((a,b) => rank(a)-rank(b) || a.localeCompare(b)).slice(0,10);
   const exact = knownTrades.find(name => name.toLowerCase() === query);
   const canAdd = !!query && !isSelected(query);
+  const expanded = open && matches.length > 0;
 
   const add = name => {
     const trade = name.trim();
     if (!trade || isSelected(trade)) return;
     onChange([...selected,trade]);
     setDraft("");
+    setHighlight(-1);
     setOpen(false);
-    input.current?.focus();
   };
 
   z.useEffect(() => {
@@ -1188,12 +1198,12 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
 
   return r.jsxs("div",{
     ref:picker, style:{position:"relative"},
-    onBlur:event=>{if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);},
+    onBlur:event=>{if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);},
     children:[
       selected.length>0 && r.jsx("div",{
         style:{display:"flex",gap:5,flexWrap:"wrap",marginBottom:6},
         children:selected.map(name=>{
-          const tradeType=companies.find(company=>company.name===name)?.tradeType;
+          const tradeType=tradeTypes.get(name.toLowerCase());
           return r.jsxs("div",{
             style:{display:"inline-flex",alignItems:"center",gap:5,background:s.mist,border:`1px solid ${accent}`,borderRadius:6,padding:"3px 8px",fontSize:13,fontWeight:600,color:s.ink,overflowWrap:"anywhere"},
             children:[
@@ -1207,14 +1217,26 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
       }),
       r.jsxs("div",{style:{display:"flex",gap:6},children:[
         r.jsx("input",{
-          ref:input,value:draft,"aria-label":label,autoComplete:"off",placeholder:"Search or type a trade name",
-          onChange:event=>{setDraft(event.target.value);setOpen(true);},
-          onFocus:()=>setOpen(true),
+          value:draft,"aria-label":label,autoComplete:"off",placeholder:"Search company or trade",
+          role:"combobox","aria-autocomplete":"list","aria-expanded":expanded,"aria-controls":expanded?listId:undefined,
+          "aria-activedescendant":expanded&&highlight>=0&&highlight<matches.length?listId+"-"+highlight:undefined,
+          onChange:event=>{setDraft(event.target.value);setHighlight(-1);setOpen(true);},
+          onFocus:()=>setOpen(true),onClick:()=>setOpen(true),
           onKeyDown:event=>{
-            if(event.key==="Escape") setOpen(false);
-            if(event.key==="Enter" && !event.nativeEvent.isComposing){
+            if(event.nativeEvent.isComposing)return;
+            if(event.key==="Escape"&&open){event.stopPropagation();setOpen(false);setHighlight(-1);return;}
+            if((event.key==="ArrowDown"||event.key==="ArrowUp")&&matches.length){
+              event.preventDefault();setOpen(true);
+              const step=event.key==="ArrowDown"?1:-1;
+              const next=highlight<0?(step===1?0:matches.length-1):(highlight+step+matches.length)%matches.length;
+              setHighlight(next);
+              document.getElementById(listId+"-"+next)?.scrollIntoView({block:"nearest"});
+              return;
+            }
+            if(event.key==="Enter"){
               event.preventDefault();
-              if(canAdd) add(exact || draft);
+              if(expanded&&matches[highlight]) add(matches[highlight]);
+              else if(canAdd) add(exact || draft);
             }
           },
           style:{minWidth:0,fontSize:14}
@@ -1224,15 +1246,16 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
           disabled:!canAdd,onClick:()=>add(exact || draft),children:"Add"
         })
       ]}),
-      open && matches.length>0 && r.jsx("div",{
-        style:{position:"absolute",top:"calc(100% + 4px)",left:0,right:0,background:s.card,border:`1px solid ${s.line}`,borderRadius:9,
-          boxShadow:"0 8px 24px #0002",zIndex:200,maxHeight:220,overflowY:"auto"},
-        children:matches.map(name=>{
-          const tradeType=companies.find(company=>company.name===name)?.tradeType;
+      expanded && r.jsx("div",{
+        id:listId,role:"listbox","aria-label":"Trade suggestions",
+        style:{marginTop:5,background:s.card,border:`1px solid ${s.line}`,borderRadius:9,
+          maxHeight:180,overflowY:"auto",overscrollBehavior:"contain"},
+        children:matches.map((name,index)=>{
+          const tradeType=tradeTypes.get(name.toLowerCase());
           return r.jsxs("button",{
-            type:"button",onClick:()=>add(name),
-            style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,width:"100%",textAlign:"left",padding:"10px 14px",
-              borderRadius:0,background:"transparent",color:s.ink,borderBottom:`1px solid ${s.line}`,fontWeight:600},
+            type:"button",role:"option",id:listId+"-"+index,"aria-selected":highlight===index,onClick:()=>add(name),
+            style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,width:"100%",textAlign:"left",padding:"11px 12px",minHeight:44,
+              borderRadius:0,background:highlight===index?s.mist:"transparent",color:s.ink,borderBottom:`1px solid ${s.line}`,fontWeight:600},
             children:[r.jsx("span",{children:name}),tradeType && r.jsx("span",{style:{color:s.taupe,fontSize:12,fontWeight:400},children:tradeType})]
           },name);
         })
