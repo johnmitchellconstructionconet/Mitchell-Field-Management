@@ -226,6 +226,9 @@ button.snag-sidebar-link:not([aria-current="page"]):hover { background: #efece7;
 .project-update-card { scroll-margin-top:85px; }
 .project-update-card:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .project-update-card-heading h2 { margin:0; }
+.project-update-open { display:inline-flex; gap:8px; align-items:baseline; min-height:44px; padding:4px 0; color:var(--ink); background:transparent; text-align:left; font:inherit; overflow-wrap:anywhere; }
+.project-update-open:hover,.project-update-open:focus-visible { color:var(--accent); }
+.project-update-open span { color:var(--accent); }
 .project-update-card-heading p { margin:4px 0 0; color:var(--muted); font-size:.875rem; }
 .project-update-body { white-space:pre-wrap; overflow-wrap:anywhere; }
 .project-update-receipts { list-style:none; padding:0; margin:14px 0 0; }
@@ -875,7 +878,7 @@ function xm(e){const t=(e||"").replace("#","");if(t.length!==6)return!0;const n=
   if(e&&!internal&&!adm)return r.jsx(vm,{jobId:e,onTeamLogin:()=>{try{sessionStorage.setItem("snaglist_admin","1")}catch(_e){}setAdm(!0)}});
   return r.jsx(Sm,{openJobId:internal||adm?e:null,initialTab:internal?tab:"dashboard",initialItem:internal?params.get("item"):null})
 }/*SNAG-PUBLIC-START*/
-const SNAG_BUILD="2026-12-09.2";
+const SNAG_BUILD="2026-12-09.3";
 const SNAG_DIR_ID="__company_directory__";
 /* Clean-up: an earlier build published company names to a hidden public record. That is no longer used, so remove it. */
 async function snagRemoveDirectory(){
@@ -1545,7 +1548,7 @@ function ProjectUpdateNotice({projectId,onOpen}){
   });
   return pending>0?r.jsx("button",{
     type:"button",className:"doc-btn project-updates-reminder",onClick:onOpen,
-    children:pending+" internal "+(pending===1?"update needs":"updates need")+" your acknowledgment"
+    children:pending+" unread internal update"+(pending===1?"":"s")
   }):null;
 }
 
@@ -1565,15 +1568,25 @@ function InternalUpdatesBoard({project,account,teamMembers,initialUpdate}){
   const [busy,setBusy]=z.useState(false);
   const [message,setMessage]=z.useState("");
   const [error,setError]=z.useState("");
-  const [acknowledging,setAcknowledging]=z.useState("");
+  const [openId,setOpenId]=z.useState(initialId||null);
+  const [readError,setReadError]=z.useState(null);
   const draftId=z.useRef(null);
   const scrolled=z.useRef(false);
+  const reading=z.useRef(new Set());
+  const confirmedReads=z.useRef(new Map());
+
+  const applyRead=(item,at)=>({...item,
+    readers:item.readers.map(reader=>reader.email===email?{...reader,acknowledged_at:at}:reader)
+  });
 
   const refresh=async signal=>{
     setLoading(true);setLoadError("");
     try{
       const data=await snagProjectUpdates("load",project.id,{},signal);
-      if(!signal?.aborted)setBoard(data);
+      if(!signal?.aborted)setBoard({...data,posts:data.posts.map(item=>{
+        const at=confirmedReads.current.get(item.id);
+        return at?applyRead(item,at):item;
+      })});
     }catch(err){
       if(!signal?.aborted)setLoadError(err.message||"Could not load internal updates.");
     }finally{
@@ -1585,7 +1598,7 @@ function InternalUpdatesBoard({project,account,teamMembers,initialUpdate}){
     refresh(controller.signal);
     return ()=>controller.abort();
   },[project.id]);
-  useSnagLiveTopics(["updates"],()=>{if(!busy&&!acknowledging)refresh()});
+  useSnagLiveTopics(["updates"],()=>{if(!busy)refresh()});
   z.useEffect(()=>{
     if(!initialId||scrolled.current||!board)return;
     const target=document.getElementById("project-update-"+initialId);
@@ -1595,7 +1608,8 @@ function InternalUpdatesBoard({project,account,teamMembers,initialUpdate}){
   const posts=board?.posts||[];
   const roster=board?.roster||[];
   const pending=posts.filter(item=>item.readers?.some(reader=>reader.email===email&&!reader.acknowledged_at));
-  const visible=filter==="mine"?pending:posts;
+  const visible=filter==="mine"?posts.filter(item=>item.id===openId||pending.includes(item)):posts;
+  const needsRead=pending.some(item=>item.id===openId);
   const canPost=!!title.trim()&&!!body.trim()&&selected.length>0;
   const post=async event=>{
     event.preventDefault();
@@ -1614,21 +1628,26 @@ function InternalUpdatesBoard({project,account,teamMembers,initialUpdate}){
       setBusy(false);
     }
   };
-  const acknowledge=async id=>{
-    if(acknowledging)return;
-    setAcknowledging(id);setMessage("");setError("");
-    try{
-      const at=await snagProjectUpdates("acknowledge",project.id,{id});
-      setBoard(current=>({...current,posts:current.posts.map(item=>item.id===id
-        ?{...item,readers:item.readers.map(reader=>reader.email===email?{...reader,acknowledged_at:at}:reader)}
-        :item)}));
-      setMessage("Acknowledgment saved.");
-    }catch(err){
-      setError(err.message||"Could not save your acknowledgment. Try again.");
-    }finally{
-      setAcknowledging("");
-    }
-  };
+  z.useEffect(()=>{
+    if(!openId||!needsRead)return;
+    const markRead=async()=>{
+      if(reading.current.has(openId)||confirmedReads.current.has(openId))return;
+      reading.current.add(openId);
+      setReadError(null);
+      try{
+        const at=await snagProjectUpdates("acknowledge",project.id,{id:openId});
+        confirmedReads.current.set(openId,at);
+        setBoard(current=>({...current,posts:current.posts.map(item=>item.id===openId?applyRead(item,at):item)}));
+      }catch(error){
+        setReadError({id:openId,text:"Couldn’t mark this update as read. Reopen it to try again."});
+      }finally{
+        reading.current.delete(openId);
+      }
+    };
+    markRead();
+    window.addEventListener("online",markRead);
+    return ()=>window.removeEventListener("online",markRead);
+  },[openId,needsRead,email,project.id]);
 
   return r.jsxs("section",{className:"doc-review project-updates",children:[
     r.jsxs("header",{className:"doc-heading",children:[
@@ -1669,30 +1688,39 @@ function InternalUpdatesBoard({project,account,teamMembers,initialUpdate}){
     board&&r.jsxs("div",{className:"project-update-toolbar",children:[
       r.jsxs("div",{className:"doc-choices","aria-label":"Filter internal updates",role:"group",children:[
         r.jsx("button",{type:"button",className:"doc-btn","aria-pressed":filter==="all",onClick:()=>setFilter("all"),children:"All updates"}),
-        r.jsx("button",{type:"button",className:"doc-btn","aria-pressed":filter==="mine",onClick:()=>setFilter("mine"),children:"Needs my acknowledgment ("+pending.length+")"})
+        r.jsx("button",{type:"button",className:"doc-btn","aria-pressed":filter==="mine",onClick:()=>{setOpenId(null);setFilter("mine")},children:"Unread for me ("+pending.length+")"})
       ]}),
       r.jsx("button",{type:"button",className:"doc-btn",disabled:loading,onClick:()=>refresh(),children:loading?"Refreshing…":"Refresh"})
     ]}),
     loading&&!board&&r.jsx("p",{role:"status",children:"Loading updates…"}),
     board&&!visible.length&&r.jsx("p",{children:filter==="mine"?"You’re caught up.":"No internal updates yet."}),
     r.jsx("div",{className:"project-update-list",children:visible.map(item=>{
-      const mine=item.readers?.find(reader=>reader.email===email);
+      const opened=openId===item.id;
+      const contentId="project-update-content-"+item.id;
+      const unread=item.readers?.some(reader=>reader.email===email&&!reader.acknowledged_at);
       const readers=item.readers||[];
       const readCount=readers.filter(reader=>reader.acknowledged_at).length;
       return r.jsxs("article",{id:"project-update-"+item.id,tabIndex:-1,className:"doc-card project-update-card",children:[
         r.jsxs("div",{className:"project-update-card-heading",children:[
-          r.jsxs("div",{children:[r.jsx("h2",{children:item.title}),r.jsx("p",{children:[displayNames.get(item.author_name)||item.author_name," · ",Dt(item.posted_at)]})]}),
+          r.jsxs("div",{children:[
+            r.jsx("h2",{children:r.jsxs("button",{type:"button",className:"project-update-open",
+              "aria-expanded":opened,"aria-controls":opened?contentId:undefined,onClick:()=>setOpenId(opened?null:item.id),
+              children:[r.jsx("span",{"aria-hidden":true,children:opened?"▾":"▸"}),item.title]
+            })}),
+            r.jsx("p",{children:[displayNames.get(item.author_name)||item.author_name," · ",Dt(item.posted_at),unread?" · Unread for you":""]})
+          ]}),
           r.jsx("span",{className:"doc-status "+(readCount===readers.length?"approved":"changes_requested"),children:readCount+" of "+readers.length+" read"})
         ]}),
-        r.jsx("p",{className:"project-update-body",children:item.body}),
-        mine&&!mine.acknowledged_at&&r.jsx("button",{type:"button",className:"doc-btn primary",disabled:!!acknowledging,onClick:()=>acknowledge(item.id),
-          children:acknowledging===item.id?"Saving…":"I’ve read this"}),
-        r.jsx("ul",{className:"project-update-receipts","aria-label":"Assigned readers",children:readers.map(reader=>
-          r.jsxs("li",{children:[
-            r.jsx("span",{children:nameFor(reader)}),
-            r.jsx("span",{children:reader.acknowledged_at?"Read · "+Dt(reader.acknowledged_at):"Awaiting acknowledgment"})
-          ]},reader.email)
-        )})
+        opened&&r.jsxs("div",{id:contentId,children:[
+          r.jsx("p",{className:"project-update-body",children:item.body}),
+          readError?.id===item.id&&unread&&r.jsx("p",{role:"alert",className:"doc-error",children:readError.text}),
+          r.jsx("ul",{className:"project-update-receipts","aria-label":"Assigned readers",children:readers.map(reader=>
+            r.jsxs("li",{children:[
+              r.jsx("span",{children:nameFor(reader)}),
+              r.jsx("span",{children:reader.acknowledged_at?"Read · "+Dt(reader.acknowledged_at):"Unread"})
+            ]},reader.email)
+          )})
+        ]})
       ]},item.id);
     })})
   ]});
