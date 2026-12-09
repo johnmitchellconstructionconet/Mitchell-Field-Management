@@ -190,6 +190,23 @@ button.snag-sidebar-link:not([aria-current="page"]):hover { background: #efece7;
 .doc-btn.primary:hover:not(:disabled) { border-color: var(--charcoal) !important; }
 .pubBar { box-shadow: inset 0 -2px var(--brand-gold); }
 
+.snag-notifications { position:relative; }
+.snag-notification-bell { min-width:44px; min-height:44px; position:relative; font-size:1.1rem; }
+.snag-notification-count { position:absolute; right:-4px; top:-6px; min-width:19px; padding:2px 4px; border:2px solid var(--canvas); border-radius:999px; background:var(--charcoal); color:#fff; font:700 .72rem/1.15 system-ui,sans-serif; }
+.snag-notification-panel { position:absolute; right:0; top:calc(100% + 8px); width:min(390px,calc(100vw - 30px)); max-height:min(70vh,560px); overflow:auto; overscroll-behavior:contain; z-index:45; background:var(--surface); border:1px solid var(--line); border-radius:11px; box-shadow:0 12px 36px #2e2b2830; }
+.snag-notification-panel header { position:sticky; top:0; z-index:1; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background:var(--surface); border-bottom:1px solid var(--line); }
+.snag-notification-panel h2 { margin:0; font:700 1.45rem/1 "Cormorant Garamond",Georgia,serif; }
+.snag-notification-panel p { margin:12px; color:var(--muted); }
+.snag-notification-panel ul { margin:0; padding:0; list-style:none; }
+.snag-notification-item { display:grid; gap:3px; width:100%; background:var(--surface); color:var(--ink); padding:11px 12px; border-radius:0; border-bottom:1px solid var(--line); text-align:left; overflow-wrap:anywhere; font-size:.875rem; }
+.snag-notification-item.unread { background:#f7edde; }
+.snag-notification-item:hover { background:#eee4d5; }
+.snag-notification-meta,.snag-notification-excerpt { color:var(--muted); font-size:.8rem; }
+.snag-notification-dot { display:inline-block; width:7px; height:7px; margin-right:6px; border-radius:50%; background:var(--accent); }
+@media (max-width:680px) {
+  .snag-notification-panel { position:fixed; top:max(72px,env(safe-area-inset-top)); right:14px; z-index:70; }
+}
+
 .snag-reminder { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:12px 0; }
 .snag-reminder button { min-height:44px; }
 .snag-reminder span { font-size:.85rem; color:var(--muted); }
@@ -858,7 +875,7 @@ function xm(e){const t=(e||"").replace("#","");if(t.length!==6)return!0;const n=
   if(e&&!internal&&!adm)return r.jsx(vm,{jobId:e,onTeamLogin:()=>{try{sessionStorage.setItem("snaglist_admin","1")}catch(_e){}setAdm(!0)}});
   return r.jsx(Sm,{openJobId:internal||adm?e:null,initialTab:internal?tab:"dashboard",initialItem:internal?params.get("item"):null})
 }/*SNAG-PUBLIC-START*/
-const SNAG_BUILD="2026-12-09.1";
+const SNAG_BUILD="2026-12-09.2";
 const SNAG_DIR_ID="__company_directory__";
 /* Clean-up: an earlier build published company names to a hidden public record. That is no longer used, so remove it. */
 async function snagRemoveDirectory(){
@@ -1226,13 +1243,63 @@ const readSequence=snagAckSequence;snagLoad.errors=[];const b=await gp(controlle
     if(data)lr(cache=>({...cache,[id]:data}));
     return data;
   },[or]),sf=async()=>{await Gg(),i([]),l([]),u([]),w(""),lr({}),C(null),y("main")},ui=[...new Set(o.flatMap(snagAssignedTrades))].sort(),Aa=[...new Set([...c.map(b=>b.name),...ui])].sort(),Pa=Object.fromEntries(c.filter(b=>b.email).map(b=>[b.name,b.email])),le=n.find(b=>b.name===k),Fa={High:0,Medium:1,Low:2},Qo=Ve(),Jo=o.filter(b=>!k||k==="ALL"?!0:b.project===k).filter(b=>M.status==="All"||b.status===M.status).filter(b=>M.trade==="All"||snagAssignedTrades(b).includes(M.trade)).filter(b=>M.priority==="All"||b.priority===M.priority).filter(b=>{if(M.dueDate==="All")return!0;if(M.dueDate==="overdue")return b.dueDate&&b.dueDate<Qo&&b.approval!=="Approved";if(M.dueDate==="today")return b.dueDate===Qo;if(M.dueDate==="week"){const F=new Date;return F.setDate(F.getDate()+7),b.dueDate&&b.dueDate>=Qo&&b.dueDate<=F.toISOString().slice(0,10)}return M.dueDate==="none"?!b.dueDate:!0}).filter(b=>!M.q||(b.description+" "+b.area+" "+b.project+" "+b.trade).toLowerCase().includes(M.q.toLowerCase())).sort((b,F)=>{const U=(b.status==="Done")-(F.status==="Done");if(U!==0)return U;const ye=(Fa[b.priority]??1)-(Fa[F.priority]??1);return ye!==0?ye:(b.dueDate||"9999").localeCompare(F.dueDate||"9999")}),pi=o.find(b=>b.id===q);
+  useSnagLiveConnection(e&&h&&authEmail.toLowerCase().endsWith("@mitchellconstructionco.net"),async(topics,signal)=>{
+    const touched=topic=>topics.has("*")||topics.has(topic);
+    const timestamp=(a,b)=>(b.createdAt||0)-(a.createdAt||0);
+    const readSequence=snagAckSequence;
+    const reads=[];
+    const fetchRows=(topic,table,accept)=>{
+      if(touched(topic))reads.push((async()=>{
+        const {data,error}=await supabase.from(table).select("data").abortSignal(signal);
+        if(error)throw error;
+        if(!signal.aborted)accept(data.map(row=>row.data));
+      })());
+    };
+    fetchRows("projects","projects",rows=>i(rows.filter(row=>row&&!row.hidden).sort(timestamp)));
+    fetchRows("snags","tasks",rows=>l(snagApplyOutbox(rows.sort(timestamp),readSequence)));
+    fetchRows("tasks","job_tasks",rows=>di(rows.sort(timestamp)));
+    fetchRows("questions","questions",rows=>QstSet(rows.sort(timestamp)));
+    fetchRows("scope","scope_items",rows=>Mo(rows.sort((a,b)=>(a.category||"").localeCompare(b.category||""))));
+    fetchRows("scope","scope_changes",rows=>Oo(rows.sort((a,b)=>(b.ts||0)-(a.ts||0))));
+    fetchRows("categories","spec_categories",rows=>ar(rows.sort((a,b)=>(a.order||0)-(b.order||0))));
+    fetchRows("companies","companies",rows=>u(rows.sort((a,b)=>(a.name||"").localeCompare(b.name||""))));
+    if(touched("field"))setFieldVersion(value=>value+1);
+    if(touched("settings"))reads.push((async()=>{
+      const {data,error}=await supabase.from("app_settings").select("key,value")
+        .in("key",["teamcode","cosettings","teammembers","tasktags"]).abortSignal(signal);
+      if(error)throw error;
+      if(signal.aborted)return;
+      const settings=Object.fromEntries(data.map(row=>[row.key,row.value]));
+      if("teamcode" in settings)w(settings.teamcode||"");
+      if(settings.cosettings)T(snagCompanySettings(ma,settings.cosettings));
+      if(settings.teammembers){
+        const members=typeof settings.teammembers==="string"?JSON.parse(settings.teammembers):settings.teammembers;
+        if(Array.isArray(members))Ct(members);
+      }
+      if("tasktags" in settings)setTaskTags(readJobTaskTags(settings.tasktags));
+    })());
+    const results=await Promise.allSettled(reads);
+    if(!signal.aborted&&results.some(result=>result.status==="fulfilled"))sLs(Date.now());
+  });
+  const openNotification=item=>{
+    const project=n.find(job=>job.id===item.project_id);
+    if(!project&&!item.project_name)return;
+    const tab=item.kind==="snag"?"snag":item.kind;
+    C(project?.name||item.project_name);
+    setAttentionItem(item.item_id);
+    $o(tab);
+    if(tab==="snag"){
+      H({status:"All",trade:"All",priority:"All",dueDate:"All",q:""});
+      X(item.item_id);
+    }
+  };
   const fieldJob=e&&!workCenter&&le&&(sr==="specs"||g==="specCategory")?le.name:"";
   z.useEffect(()=>{
     if(!fieldJob)return;
     let current=true;
     const controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),35000);
-    setFieldLoad({job:fieldJob,ready:false});
+    setFieldLoad(current=>current.job===fieldJob&&current.ready?current:{job:fieldJob,ready:false});
     const load=async table=>{
       const {data,error}=await supabase.from(table).select("data").eq("project",fieldJob).abortSignal(controller.signal);
       if(error)throw error;
@@ -1253,7 +1320,7 @@ const readSequence=snagAckSequence;snagLoad.errors=[];const b=await gp(controlle
   const fieldNotice=fieldLoad.job===fieldJob&&fieldLoad.error;
   return!authChecked?r.jsx(Fr,{children:r.jsx(yp,{txt:"Loading…"})}):!e?r.jsx(Fr,{children:r.jsx(AuthGate,{})}):(h||jobsReady)?r.jsx(xo.Provider,{value:E,children:r.jsxs(Fr,{children:[r.jsx(SnagSyncBanner,{onRetryLoad:Vo}),g==="cutSheet"&&r.jsx(SnagCutSheet,{
     tasks:o,project:le,account:authEmail,onBack:()=>y("main")
-  },le?.id||k||"all"),g==="report"&&r.jsx(Sx,{tasks:Jo,jobLabel:k==="ALL"||!k?"All jobs":k,filters:M,userName:t,loadPhoto:dr,project:le,onBack:()=>y("main")}),g==="specCategory"&&(()=>{if(!fieldReady)return r.jsx(FieldLoadNotice,{error:fieldNotice,onRetry:()=>setFieldVersion(value=>value+1),onBack:()=>y("main")});const b=wa.find(ce=>ce.id===S);if(!b)return null;const Fall=[...ka.filter(ce=>ce.project===(le==null?void 0:le.name))].sort((ce,Pt)=>(Pt.versionNumber||0)-(ce.versionNumber||0)),F=Fall[0]||null,U=_o.filter(ce=>ce.project===(le==null?void 0:le.name)),ye=[...new Set(U.flatMap(ce=>ce.roomTags||[]))].sort();return r.jsx(ix,{category:b,files:U.filter(ce=>ce.categoryId===b.id),categories:wa.filter(ce=>ce.project===le?.name),onEditFile:async(file,patch)=>{const saved=await patchFieldFile("spec_files",file,patch);Uo(current=>current.map(item=>item.id===saved.id?saved:item))},allProjectTags:ye,firstPlan:F,allPlanVersions:Fall,markups:Rp.filter(ce=>ce.categoryId===b.id),completedMarkups:Dp.filter(ce=>ce.categoryId===b.id),project:le==null?void 0:le.name,userName:t,onUpload:Ea,onDeleteFile:Ta,onAddMarkup:Xp,onRemoveMarkup:Zp,onLoadMarkupSet:qp,onPushMarkup:rf,onUpdatePushedMarkup:of,onRemoveCompletedMarkup:nf,onUpdateCategory:Ra,onBack:()=>y("main")})})(),g==="main"&&r.jsxs("div",{className:"no-print",style:{display:"flex"},children:[r.jsx("button",{className:"mobileMenuBtn no-print",onClick:()=>setMobNavOpen(!0),"aria-label":"Open menu",style:{position:"fixed",top:14,left:14,zIndex:56,width:40,height:40,borderRadius:9,background:s.ink,color:"#fff",fontSize:18,alignItems:"center",justifyContent:"center",boxShadow:"0 2px 8px rgba(0,0,0,.25)"},children:"☰"}),mobNavOpen&&r.jsx("div",{className:"sidebarBackdrop show no-print",onClick:()=>setMobNavOpen(!1)}),(workCenter||k===null?r.jsx(MainSidebar,{workCenter,onProjects:()=>{setWorkCenter(false);C(null)},onWorkCenter:()=>setWorkCenter(true),navOpen:mobNavOpen,onCloseNav:()=>setMobNavOpen(!1),onDirectory:()=>K(!0),onSettings:()=>d(!0),userName:t,mentionCount:o.filter(b=>(b.mentions||[]).some(F=>F.toLowerCase()===(t==null?void 0:t.toLowerCase()))).length,onMentions:()=>de(!0),syncing:x,onSync:Vo,lastSync:Ls,onRename:()=>d(!0)}):r.jsx(ProjectSidebar,{onWorkCenter:()=>setWorkCenter(true),hasProject:!!le,navOpen:mobNavOpen,onCloseNav:()=>setMobNavOpen(!1),active:sr,onChange:tab=>{setAttentionItem(null);$o(tab)},jobLabel:k==="ALL"?"All jobs":k,onBack:()=>C(null),mentionCount:o.filter(b=>(b.mentions||[]).some(F=>F.toLowerCase()===(t==null?void 0:t.toLowerCase()))).length,onMentions:()=>de(!0),syncing:x,onSync:Vo,lastSync:Ls,onEmailAll:le?()=>Ce(!0):null,onQR:le?()=>dt(le):null})),r.jsxs("div",{style:{flex:1,minWidth:0},children:[(workCenter?r.jsx(WorkCenter,{initialView:typeof workCenter==="string"?workCenter:workCenter?.view,initialJobId:workCenter?.jobId,projects:n,jobTasks:Sa,authEmail,teamMembers:ze,userName:t,taskTags,onUpdateTask:Hp,onDeleteTask:Vp,renderReview:renderJobReview}):k===null?r.jsx(bm,{projects:n,tasks:o,jobTasks:Sa,authEmail,onWorkCenter:view=>setWorkCenter(typeof view==="string"?view:true),onOpenAttention:openAttention,onOpenJob:b=>{C(b),setAttentionItem(null),$o("dashboard"),H({status:"All",trade:"All",priority:"All",dueDate:"All",q:""}),A("list")},onAllJobs:()=>{C("ALL"),H({status:"All",trade:"All",priority:"All",dueDate:"All",q:""}),A("list")},onNewJob:()=>_(!0),onDirectory:()=>K(!0),onEmail:()=>ee(!0),onSettings:()=>d(!0),onStatusChange:async(b,F)=>await Ca({...b,status:F}),userName:t,onMentions:()=>de(!0),teamMembers:ze,onOpenMyTask:b=>{const F=o.find(U=>U.id===b);F&&(C(F.project),$o("snag"),H({status:"All",trade:"All",priority:"All",dueDate:"All",q:""})),X(b)},onDeleteJob:oDelProject}):r.jsxs(r.Fragment,{children:[r.jsx(zm,{project:le,jobLabel:k==="ALL"?"All jobs":k,onBack:()=>C(null),onQR:le?()=>dt(le):null,onEdit:le?()=>Y(!0):null,onEmailAll:le?()=>Ce(!0):null}),le&&sr==="dashboard"&&r.jsx(JobDash,{project:le,attention:r.jsxs(r.Fragment,{children:[
+  },le?.id||k||"all"),g==="report"&&r.jsx(Sx,{tasks:Jo,jobLabel:k==="ALL"||!k?"All jobs":k,filters:M,userName:t,loadPhoto:dr,project:le,onBack:()=>y("main")}),g==="specCategory"&&(()=>{if(!fieldReady)return r.jsx(FieldLoadNotice,{error:fieldNotice,onRetry:()=>setFieldVersion(value=>value+1),onBack:()=>y("main")});const b=wa.find(ce=>ce.id===S);if(!b)return null;const Fall=[...ka.filter(ce=>ce.project===(le==null?void 0:le.name))].sort((ce,Pt)=>(Pt.versionNumber||0)-(ce.versionNumber||0)),F=Fall[0]||null,U=_o.filter(ce=>ce.project===(le==null?void 0:le.name)),ye=[...new Set(U.flatMap(ce=>ce.roomTags||[]))].sort();return r.jsx(ix,{category:b,files:U.filter(ce=>ce.categoryId===b.id),categories:wa.filter(ce=>ce.project===le?.name),onEditFile:async(file,patch)=>{const saved=await patchFieldFile("spec_files",file,patch);Uo(current=>current.map(item=>item.id===saved.id?saved:item))},allProjectTags:ye,firstPlan:F,allPlanVersions:Fall,markups:Rp.filter(ce=>ce.categoryId===b.id),completedMarkups:Dp.filter(ce=>ce.categoryId===b.id),project:le==null?void 0:le.name,userName:t,onUpload:Ea,onDeleteFile:Ta,onAddMarkup:Xp,onRemoveMarkup:Zp,onLoadMarkupSet:qp,onPushMarkup:rf,onUpdatePushedMarkup:of,onRemoveCompletedMarkup:nf,onUpdateCategory:Ra,onBack:()=>y("main")})})(),g==="main"&&r.jsxs("div",{className:"no-print",style:{display:"flex"},children:[r.jsx("button",{className:"mobileMenuBtn no-print",onClick:()=>setMobNavOpen(!0),"aria-label":"Open menu",style:{position:"fixed",top:14,left:14,zIndex:56,width:40,height:40,borderRadius:9,background:s.ink,color:"#fff",fontSize:18,alignItems:"center",justifyContent:"center",boxShadow:"0 2px 8px rgba(0,0,0,.25)"},children:"☰"}),mobNavOpen&&r.jsx("div",{className:"sidebarBackdrop show no-print",onClick:()=>setMobNavOpen(!1)}),(workCenter||k===null?r.jsx(MainSidebar,{workCenter,onProjects:()=>{setWorkCenter(false);C(null)},onWorkCenter:()=>setWorkCenter(true),navOpen:mobNavOpen,onCloseNav:()=>setMobNavOpen(!1),onDirectory:()=>K(!0),onSettings:()=>d(!0),userName:t,mentionCount:o.filter(b=>(b.mentions||[]).some(F=>F.toLowerCase()===(t==null?void 0:t.toLowerCase()))).length,onMentions:()=>de(!0),syncing:x,onSync:Vo,lastSync:Ls,onRename:()=>d(!0)}):r.jsx(ProjectSidebar,{onWorkCenter:()=>setWorkCenter(true),hasProject:!!le,navOpen:mobNavOpen,onCloseNav:()=>setMobNavOpen(!1),active:sr,onChange:tab=>{setAttentionItem(null);$o(tab)},jobLabel:k==="ALL"?"All jobs":k,onBack:()=>C(null),mentionCount:o.filter(b=>(b.mentions||[]).some(F=>F.toLowerCase()===(t==null?void 0:t.toLowerCase()))).length,onMentions:()=>de(!0),syncing:x,onSync:Vo,lastSync:Ls,onEmailAll:le?()=>Ce(!0):null,onQR:le?()=>dt(le):null})),r.jsxs("div",{style:{flex:1,minWidth:0},children:[(workCenter?r.jsx(WorkCenter,{initialView:typeof workCenter==="string"?workCenter:workCenter?.view,initialJobId:workCenter?.jobId,projects:n,jobTasks:Sa,authEmail,teamMembers:ze,userName:t,taskTags,onUpdateTask:Hp,onDeleteTask:Vp,renderReview:renderJobReview}):k===null?r.jsx(bm,{projects:n,tasks:o,jobTasks:Sa,authEmail,onWorkCenter:view=>setWorkCenter(typeof view==="string"?view:true),onOpenAttention:openAttention,onOpenNotification:openNotification,onOpenJob:b=>{C(b),setAttentionItem(null),$o("dashboard"),H({status:"All",trade:"All",priority:"All",dueDate:"All",q:""}),A("list")},onAllJobs:()=>{C("ALL"),H({status:"All",trade:"All",priority:"All",dueDate:"All",q:""}),A("list")},onNewJob:()=>_(!0),onDirectory:()=>K(!0),onEmail:()=>ee(!0),onSettings:()=>d(!0),onStatusChange:async(b,F)=>await Ca({...b,status:F}),userName:t,onMentions:()=>de(!0),teamMembers:ze,onOpenMyTask:b=>{const F=o.find(U=>U.id===b);F&&(C(F.project),$o("snag"),H({status:"All",trade:"All",priority:"All",dueDate:"All",q:""})),X(b)},onDeleteJob:oDelProject}):r.jsxs(r.Fragment,{children:[r.jsx(zm,{project:le,jobLabel:k==="ALL"?"All jobs":k,onBack:()=>C(null),onQR:le?()=>dt(le):null,onEdit:le?()=>Y(!0):null,onEmailAll:le?()=>Ce(!0):null}),le&&sr==="dashboard"&&r.jsx(JobDash,{project:le,attention:r.jsxs(r.Fragment,{children:[
     r.jsx(ProjectUpdateNotice,{projectId:le.id,onOpen:()=>{$o("updates");setAttentionItem(null)}},le.id),
     r.jsx(ProjectAttention,{project:le,jobTasks:Sa,authEmail,teamMembers:ze,onOpenWork:view=>setWorkCenter({view,jobId:le.id})})
   ]}),tasks:Sa.filter(b=>b.project===le.name),punchItems:o.filter(b=>b.project===le.name),questions:Qst.filter(b=>b.project===le.name),onGoSnag:()=>$o("snag"),onGoQuestions:()=>$o("questions"),onOpenPunch:b=>{$o("snag"),X(b)},onShare:()=>dt(le)}),(!le||sr==="snag")&&r.jsxs(r.Fragment,{children:[r.jsx(Rm,{filters:M,setFilters:H,trades:ui,taskMode:R,setTaskMode:A,onNew:()=>O(!0),onReport:()=>y("report"),onBatch:()=>W(!0),onCutSheet:()=>y("cutSheet"),counts:Jo}),r.jsx(Dm,{tasks:Jo,showProject:k==="ALL",onOpen:X,loadPhoto:dr})]}),le&&sr==="scope"&&r.jsx(Am,{items:Ep.filter(b=>b.project===le.name),changes:Tp.filter(b=>b.project===le.name),trades:Aa,teamMembers:ze,project:le.name,projectObj:le,onUpdateProject:Ca,userName:t,onImportBaseline:$p,onUpdateItem:Mp,onLogChange:Op,onDeleteChange:_p,onCreateTask:Up,onProjectSaved:b=>i(F=>F.map(U=>U.id===b.id?b:U)),onDeleteScopeItems:async()=>{const nm=le.name;await snagDeleteScopeItems(nm);Mo(F=>F.filter(x=>x.project!==nm))}}),le&&sr==="updates"&&r.jsx(InternalUpdatesBoard,{project:le,account:authEmail,teamMembers:ze,initialUpdate:attentionItem},le.id),le&&sr==="tasks"&&r.jsx(Um,{key:le.id,initialTask:attentionItem,taskTags,tasks:Sa.filter(b=>b.project===le.name),teamMembers:ze,userName:t,project:le.name,onCreate:Up,onUpdate:Hp,onDelete:Vp}),le&&sr==="specs"&&(fieldReady?r.jsx(Jm,{files:_o.filter(b=>b.project===le.name),categories:wa.filter(b=>b.project===le.name),planVersions:ka.filter(b=>b.project===le.name),project:le.name,onUpload:Ea,onDeleteFile:Ta,onSeedCategories:()=>Qp(Qm.map((category,order)=>({...category,id:"default-"+le.id+"-"+order,project:le.name,order}))),onAddCategory:Jp,onUpdateCategory:Ra,onRemoveCategory:Kp,onAddPlanVersion:Yp,onRemovePlanVersion:Gp,onEditPlan:async(file,patch)=>{const saved=await patchFieldFile("plan_versions",file,patch);Ho(current=>current.map(item=>item.id===saved.id?saved:item))},onOpenCategory:b=>{v(b),y("specCategory")}}):r.jsx(FieldLoadNotice,{error:fieldNotice,onRetry:()=>setFieldVersion(value=>value+1)})),le&&sr==="review"&&renderJobReview(le,attentionItem),le&&sr==="questions"&&r.jsx(QbBoard,{key:le.id,initialQuestion:attentionItem,questions:Qst.filter(b=>b.project===le.name),teamMembers:ze,companies:c,project:le.name,client:le.client,userName:t,onCreate:oQCreate,onUpdate:oQUpdate,onDelete:oQDel})]}))]})]}),B&&r.jsx(sx,{onCancel:()=>_(!1),onCreate:async b=>{await Ap(b),_(!1),C(b.name)}}),V&&le&&r.jsx(lx,{project:le,onCancel:()=>Y(!1),onSave:async b=>{await Ca(b),Y(!1)},onDelete:async b=>{await oDelProject(b),Y(!1)}}),Ie&&r.jsx(ax,{userName:t,lockedProject:k&&k!=="ALL"?k:null,projects:n.filter(b=>b.status==="Active"),trades:Aa,companies:c,teamMembers:ze,allTasks:o,requestAnnotate:(b,F)=>At({dataUrl:b,onSave:F}),onCancel:()=>O(!1),onCreate:(task,photoIds)=>{if(!Pp(task,photoIds))return false;O(false);return true}}),pi&&r.jsx(ox,{taskId:pi.id,tasks:o,userName:t,loadPhoto:dr,trades:ui,projects:n,companies:c,teamMembers:ze,requestAnnotate:(b,F)=>At({dataUrl:b,onSave:F}),onLightbox:si,onClose:()=>X(null),onUpdate:(change,photoIds)=>{const current=a.current.find(task=>task.id===q);if(change.status&&current&&change.status!==current.status)lf(current.trade,current.id);return ba(q,change,photoIds)},onDelete:async()=>{if(await Fp(pi.id))X(null)}},pi.id),Z&&r.jsx(Cm,{userName:t,tasks:o,onOpenTask:b=>{X(b),de(!1)},onClose:()=>de(!1)}),Ge&&r.jsx(dx,{dataUrl:Ge.dataUrl,onCancel:()=>At(null),onSave:async b=>{await Ge.onSave(b),At(null)}}),li&&r.jsx(zp,{photoId:li,loadPhoto:dr,onClose:()=>si(null)}),J&&r.jsx(jx,{tasks:k&&k!=="ALL"?o.filter(b=>b.project===k):o,trades:ui,onApply:async(b,F)=>{const U=o.filter(ye=>b.includes(ye.id));for(const ye of U){const ce={...F};F.status&&(ce.statusHistory=[...ye.statusHistory||[],{status:F.status,by:t,ts:Date.now()}]),await ba(ye.id,ce)}W(!1)},onClose:()=>W(!1)}),$&&r.jsx(ux,{tasks:o,emailMap:Pa,pendingNotif:ai,onClearNotif:b=>D(F=>{const U={...F};return delete U[b],U}),onClose:()=>ee(!1)}),xe&&le&&r.jsx(px,{job:le,tasks:o.filter(b=>b.project===le.name&&b.approval!=="Approved"),emailMap:Pa,loadPhoto:dr,onClose:()=>Ce(!1)}),be&&r.jsx(cx,{project:be,unassigned:o.filter(b=>b.project===be.name&&!((Array.isArray(b.trades)&&b.trades.length>0)||(b.trade&&String(b.trade).trim()))).length,onClose:()=>dt(null)}),P&&r.jsx(hx,{companies:c,teamCode:m,onSaveTC:Ip,teamMembers:ze,onSaveTeamMembers:Np,onUpsert:async b=>{c.some(U=>U.id===b.id)?await Bp(b):await za(b)},onDelete:Wp,onImport:()=>Me(!0),onWipe:sf,onClose:()=>K(!1)}),oe&&r.jsx(mx,{companies:c,onImport:async b=>{for(const F of b)await za(F);Me(!1)},onClose:()=>Me(!1)}),p&&r.jsx(vx,{settings:E,taskTags,onTaskTagChange:async change=>setTaskTags(await persistJobTaskTag(change)),onSave:async b=>{await Lp(b),d(!1)},onClose:()=>d(!1),teamMembers:ze,onSaveTeamMembers:Np,onDataRestored:Vo})]})}):r.jsx(Fr,{children:r.jsxs("div",{style:{padding:24,textAlign:"center"},children:[r.jsx("p",{role:"status",children:startupError||"Loading jobs…"}),r.jsx("button",{onClick:Vo,children:"Retry"})]})})}const te={fontFamily:"\"Cormorant Garamond\",Georgia,serif",fontWeight:600,letterSpacing:"-0.01em"},N={fontFamily:"Raleway,sans-serif",textTransform:"uppercase",letterSpacing:"0.08em"};function Fr({children:e}){const n=We().accentColor||s.gold;return r.jsxs("div",{style:{minHeight:"100vh",background:"var(--canvas)",color:s.ink,fontFamily:"DM Sans,system-ui,sans-serif"},children:[r.jsx("style",{children:`
@@ -1307,6 +1374,156 @@ function I({kind:e="primary",children:t,...n}){const o=We().accentColor||s.gold,
   return (item.trade || "").split(",").map(name => name.trim()).filter(Boolean);
 }
 
+function useSnagLiveTopics(topics,onChange){
+  const latest=z.useRef(onChange);
+  latest.current=onChange;
+  const key=topics.join(" ");
+  z.useEffect(()=>{
+    const requested=key.split(" ");
+    const receive=event=>{
+      const changed=event.detail;
+      if(changed.has("*")||requested.some(topic=>changed.has(topic)))latest.current(changed);
+    };
+    window.addEventListener("snag:live",receive);
+    return ()=>window.removeEventListener("snag:live",receive);
+  },[key]);
+}
+
+function useSnagLiveConnection(enabled,onRefresh){
+  const currentRefresh=z.useRef(onRefresh);
+  currentRefresh.current=onRefresh;
+  z.useEffect(()=>{
+    if(!enabled)return;
+    const pending=new Set();
+    const controller=new AbortController();
+    let channelReady=false,timer,running=false;
+    const flush=async()=>{
+      if(controller.signal.aborted||document.hidden||running||!pending.size)return;
+      const changed=new Set(pending);
+      pending.clear();
+      running=true;
+      window.dispatchEvent(new CustomEvent("snag:live",{detail:changed}));
+      try{await currentRefresh.current(changed,controller.signal)}
+      finally{
+        running=false;
+        if(pending.size)schedule();
+      }
+    };
+    const schedule=()=>{
+      clearTimeout(timer);
+      timer=setTimeout(flush,160);
+    };
+    const catchUp=()=>{pending.add("*");schedule()};
+    const channel=supabase.channel("snag-workspace-live")
+      .on("postgres_changes",{event:"*",schema:"public",table:"snag_live_signals"},event=>{
+        if(event.new?.topic){pending.add(event.new.topic);schedule()}
+      }).subscribe(status=>{
+        channelReady=status==="SUBSCRIBED";
+        if(channelReady)catchUp();
+      });
+    const wake=()=>{if(!document.hidden)catchUp()};
+    const fallback=setInterval(()=>{if(!channelReady)wake()},45000);
+    document.addEventListener("visibilitychange",wake);
+    window.addEventListener("online",wake);
+    return ()=>{
+      controller.abort();
+      clearTimeout(timer);clearInterval(fallback);
+      document.removeEventListener("visibilitychange",wake);
+      window.removeEventListener("online",wake);
+      supabase.removeChannel(channel);
+    };
+  },[enabled]);
+}
+
+async function snagNotificationRequest(action,id){
+  const {data,error}=await supabase.rpc("snag_notifications",{action,request:id?{id}:{}});
+  if(error)throw error;
+  return data;
+}
+
+function SnagNotificationBell({onOpenItem}){
+  const [visible,setVisible]=z.useState(false);
+  const [feed,setFeed]=z.useState({items:[],unread:0});
+  const [loading,setLoading]=z.useState(true);
+  const [error,setError]=z.useState("");
+  const [marking,setMarking]=z.useState(false);
+  const anchor=z.useRef(null);
+  const latest=z.useRef(0);
+  const panelId=z.useId();
+
+  const refresh=async()=>{
+    const version=++latest.current;
+    try{
+      const next=await snagNotificationRequest("list");
+      if(version===latest.current){setFeed(next);setError("")}
+    }catch(err){
+      if(version===latest.current)setError(err.message||"Notifications could not load.");
+    }finally{
+      if(version===latest.current)setLoading(false);
+    }
+  };
+  z.useEffect(()=>{refresh();return()=>{++latest.current}},[]);
+  useSnagLiveTopics(["notifications"],refresh);
+  z.useEffect(()=>{
+    if(!visible)return;
+    const outside=event=>{if(!anchor.current?.contains(event.target))setVisible(false)};
+    const close=event=>{
+      if(event.key==="Escape"){setVisible(false);anchor.current?.querySelector("button")?.focus()}
+    };
+    document.addEventListener("pointerdown",outside);
+    document.addEventListener("keydown",close);
+    return ()=>{
+      document.removeEventListener("pointerdown",outside);
+      document.removeEventListener("keydown",close);
+    };
+  },[visible]);
+
+  const markAll=async()=>{
+    setMarking(true);
+    try{await snagNotificationRequest("read_all");await refresh()}
+    catch(err){setError(err.message||"Could not mark notifications as read.")}
+    finally{setMarking(false)}
+  };
+  const openItem=item=>{
+    if(!item.read)snagNotificationRequest("read",item.id).catch(()=>{});
+    setVisible(false);
+    onOpenItem(item);
+  };
+  const label=item=>({
+    mention:"Mentioned you",reply:"New reply",answer:"Question answered",reminder:"Reminder"
+  })[item.activity]||({
+    tasks:"Task assigned",questions:"Question assigned",review:"Document review",updates:"Internal update",snag:"Snag List"
+  })[item.kind]||"Project activity";
+
+  return r.jsxs("div",{ref:anchor,className:"snag-notifications",children:[
+    r.jsxs("button",{type:"button",className:"doc-btn snag-notification-bell",
+      "aria-label":feed.unread?"Notifications, "+feed.unread+" unread":"Notifications",
+      "aria-expanded":visible,"aria-controls":visible?panelId:undefined,
+      onClick:()=>{setVisible(!visible);if(!visible)refresh()},
+      children:[r.jsx("span",{"aria-hidden":true,children:"🔔"}),
+        feed.unread>0&&r.jsx("span",{className:"snag-notification-count","aria-hidden":true,children:feed.unread>99?"99+":feed.unread})]
+    }),
+    visible&&r.jsxs("section",{id:panelId,className:"snag-notification-panel","aria-label":"Recent notifications",children:[
+      r.jsxs("header",{children:[
+        r.jsx("h2",{children:"Notifications"}),
+        r.jsx("button",{type:"button",className:"doc-btn",disabled:marking||!feed.unread,onClick:markAll,children:"Mark all as read"})
+      ]}),
+      loading&&r.jsx("p",{role:"status",children:"Loading notifications…"}),
+      error&&r.jsxs("p",{role:"alert",children:[error," ",r.jsx("button",{type:"button",className:"doc-btn",onClick:refresh,children:"Retry"})]}),
+      !loading&&!error&&!feed.items.length&&r.jsx("p",{children:"You’re caught up."}),
+      r.jsx("ul",{children:feed.items.map(item=>r.jsx("li",{children:r.jsxs("button",{
+        type:"button",className:"snag-notification-item"+(item.read?"":" unread"),onClick:()=>openItem(item),
+        children:[
+          r.jsxs("span",{className:"snag-notification-meta",children:[!item.read&&r.jsx("span",{className:"snag-notification-dot","aria-label":"Unread"}),label(item)," · ",Dt(item.created_at)]}),
+          r.jsx("strong",{children:item.title||label(item)}),
+          r.jsx("span",{children:item.project_name}),
+          item.excerpt&&r.jsx("span",{className:"snag-notification-excerpt",children:item.excerpt})
+        ]
+      })},item.id))})
+    ]})
+  ]});
+}
+
 async function snagProjectUpdates(action,projectId,request={},signal){
   const call=supabase.rpc("snag_internal_updates",{action,request:{...request,project_id:projectId}});
   const {data,error}=await (signal?call.abortSignal(signal):call);
@@ -1323,6 +1540,9 @@ function ProjectUpdateNotice({projectId,onOpen}){
       .catch(()=>{});
     return ()=>controller.abort();
   },[projectId]);
+  useSnagLiveTopics(["updates"],()=>{
+    snagProjectUpdates("pending",projectId).then(setPending).catch(()=>{});
+  });
   return pending>0?r.jsx("button",{
     type:"button",className:"doc-btn project-updates-reminder",onClick:onOpen,
     children:pending+" internal "+(pending===1?"update needs":"updates need")+" your acknowledgment"
@@ -1365,6 +1585,7 @@ function InternalUpdatesBoard({project,account,teamMembers,initialUpdate}){
     refresh(controller.signal);
     return ()=>controller.abort();
   },[project.id]);
+  useSnagLiveTopics(["updates"],()=>{if(!busy&&!acknowledging)refresh()});
   z.useEffect(()=>{
     if(!initialId||scrolled.current||!board)return;
     const target=document.getElementById("project-update-"+initialId);
@@ -1660,7 +1881,7 @@ function jp({value=[],onChange,allTrades=[],companies=[],label="Assigned trades"
     ]
   });
 }
-function Sp(e){const t=/@([\w\s.'-]+?)(?=\s|$|[^a-zA-Z0-9\s.'-])/g,n=[];let i;for(;(i=t.exec(e))!==null;)n.push(i[1].trim());return n}jn.forwardRef(function({onSubmit:t,placeholder:n,mentionables:i,style:o={}},l){const[a,c]=z.useState(""),[u,m]=z.useState(!1),[w,h]=z.useState([]),[f,x]=z.useState(-1),j=z.useRef();jn.useImperativeHandle(l,()=>({submit:()=>{a.trim()&&t&&(t(a),c(""))},clear:()=>c(""),get value(){return a}}));const E=d=>{const g=d.target.value;c(g);const y=d.target.selectionStart,S=g.slice(0,y),v=S.lastIndexOf("@");if(v>=0&&(v===0||/\s/.test(S[v-1]))){const k=S.slice(v+1).toLowerCase(),C=(i||[]).filter(R=>R.toLowerCase().includes(k)).slice(0,8);h(C),x(v),m(C.length>0)}else m(!1)},T=d=>{const g=j.current.selectionStart,y=a.slice(0,f),S=a.slice(g),v=y+"@"+d+" "+S;c(v),m(!1),setTimeout(()=>{j.current.focus();const k=y.length+d.length+2;j.current.setSelectionRange(k,k)},0)},p=d=>{d.key==="Enter"&&!d.shiftKey&&!u&&(d.preventDefault(),a.trim()&&t&&(t(a),c(""))),d.key==="Escape"&&m(!1)};return r.jsxs("div",{style:{flex:1,position:"relative"},children:[r.jsx("textarea",{ref:j,value:a,onChange:E,onKeyDown:p,placeholder:n,rows:2,style:{width:"100%",resize:"vertical",boxSizing:"border-box",padding:"9px 12px",fontSize:14,borderRadius:8,border:`1px solid ${s.line}`,lineHeight:1.5,...o}}),u&&r.jsx("div",{style:{position:"absolute",bottom:"calc(100% + 4px)",left:0,background:"#fff",border:`1px solid ${s.line}`,borderRadius:9,boxShadow:"0 4px 16px rgba(0,0,0,0.12)",zIndex:99,minWidth:200,overflow:"hidden"},children:w.map(d=>r.jsxs("div",{onMouseDown:g=>{g.preventDefault(),T(d)},style:{padding:"9px 14px",fontSize:13.5,cursor:"pointer",borderBottom:`1px solid ${s.line}`},onMouseEnter:g=>g.currentTarget.style.background=s.mist,onMouseLeave:g=>g.currentTarget.style.background="transparent",children:[r.jsx("span",{style:{color:s.gold,fontWeight:700},children:"@"}),d]},d))})]})});function ya({text:e,highlight:t}){if(!e)return null;const n=e.split(/(@[\w\s.'-]+)/g);return r.jsx(r.Fragment,{children:n.map((i,o)=>{if(i.startsWith("@")){const l=i.slice(1).trim(),a=t&&t.toLowerCase()===l.toLowerCase();return r.jsx("span",{style:{color:s.gold,fontWeight:700,background:a?"#FFF3D6":void 0,borderRadius:3,padding:a?"0 2px":void 0},children:i},o)}return r.jsx("span",{children:i},o)})})}function je({children:e,onClose:t,wide:n,xwide:i}){const o=z.useRef();return r.jsx("div",{ref:o,className:"no-print",onMouseDown:l=>{l.target===o.current&&t()},style:{position:"fixed",inset:0,zIndex:80,background:"rgba(30,28,26,0.55)",WebkitOverflowScrolling:"touch"},children:r.jsx("div",{style:{position:"absolute",inset:0,overflowY:"auto",display:"flex",alignItems:"flex-start",justifyContent:"center",padding:"16px 8px"},children:r.jsx("div",{style:{background:s.paper,borderRadius:14,width:"100%",maxWidth:i?1160:n?980:620,boxShadow:"0 16px 48px rgba(0,0,0,0.26)",flexShrink:0,marginBottom:16},children:e})})})}function wm({headerIsLight:e=!1}){const t=We(),n=e?"rgba(0,0,0,0.5)":"rgba(255,255,255,0.7)",i=e?"rgba(0,0,0,0.15)":"rgba(255,255,255,0.2)";return r.jsx("div",{style:{fontFamily:"Raleway,system-ui,sans-serif",fontSize:16,fontWeight:400,color:n,borderLeft:`1px solid ${i}`,paddingLeft:12},children:t.name?t.name+" — SnagList":"SnagList"})}function km({userName:e,syncing:t,onSync:n,mentionCount:i,onMentions:o}){const l=We(),a=l.headerColor||s.navy,c=(()=>{const f=a.replace("#",""),x=parseInt(f.slice(0,2),16),j=parseInt(f.slice(2,4),16),E=parseInt(f.slice(4,6),16);return(x*299+j*587+E*114)/1e3>155})(),u=c?"rgba(0,0,0,0.75)":"rgba(255,255,255,0.85)",m=c?"rgba(0,0,0,0.4)":"rgba(255,255,255,0.45)",w=c?"1px solid rgba(0,0,0,0.15)":"1px solid rgba(255,255,255,0.2)",h=c?"rgba(0,0,0,0.06)":"rgba(255,255,255,0.1)";return r.jsxs("div",{style:{background:a,borderBottom:`1px solid ${c?s.line:s.navyLight}`,padding:"10px 16px",display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"},children:[r.jsx(Br,{size:28,darkBg:!c}),r.jsx(wm,{headerIsLight:c}),r.jsx("div",{style:{flex:1}}),r.jsxs("div",{style:{textAlign:"right",fontSize:13,color:u,fontWeight:500},children:[e,r.jsx("div",{style:{...N,fontSize:10,color:m},children:"Team"})]}),r.jsxs("button",{onClick:o,style:{position:"relative",background:i>0?l.accentColor||s.taupe:h,color:i>0?"#fff":u,padding:"9px 11px",fontSize:16,border:i>0?"none":w,borderRadius:8,cursor:"pointer"},title:"Mentions",children:["🔔",i>0&&r.jsx("span",{style:{position:"absolute",top:-5,right:-5,background:s.rust,color:"#fff",borderRadius:"50%",width:18,height:18,fontSize:10,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",lineHeight:1},children:i>9?"9+":i})]}),r.jsx("button",{onClick:n,style:{background:h,color:u,padding:"9px 11px",fontSize:13,border:w,borderRadius:8},children:t?"Syncing…":"⟳"})]})}function Cm({userName:e,tasks:t,onOpenTask:n,onClose:i}){const o=t.filter(a=>(a.mentions||[]).some(c=>c.toLowerCase()===(e==null?void 0:e.toLowerCase()))),l=a=>(a.comments||[]).filter(c=>(c.text||"").toLowerCase().includes("@"+(e==null?void 0:e.toLowerCase())));return r.jsx(je,{onClose:i,wide:!0,children:r.jsxs("div",{style:{padding:20},children:[r.jsxs("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16},children:[r.jsxs("div",{children:[r.jsx("h2",{style:{...te,fontSize:26,margin:"0 0 2px"},children:"🔔 Mentions"}),r.jsx("div",{style:{fontSize:13,color:s.taupe},children:"Tasks where you've been mentioned"})]}),r.jsx("button",{onClick:i,style:{background:"transparent",border:"none",fontSize:22,color:s.taupe,cursor:"pointer"},children:"×"})]}),o.length===0?r.jsxs("div",{style:{padding:40,textAlign:"center",color:s.taupe,background:s.mist,borderRadius:12},children:["No mentions yet. Teammates and trades can @",e," in comments to notify you."]}):r.jsx("div",{style:{display:"grid",gap:10},children:o.map(a=>{const c=l(a);return r.jsxs("div",{onClick:()=>n(a.id),style:{background:"#fff",border:`1px solid ${s.line}`,borderLeft:`4px solid ${s.gold}`,borderRadius:10,padding:"13px 15px",cursor:"pointer"},children:[r.jsxs("div",{style:{fontSize:11.5,color:s.taupe,marginBottom:4,fontWeight:600},children:[a.project," · ",a.area]}),r.jsx("div",{style:{fontWeight:700,fontSize:14,marginBottom:8},children:a.description}),r.jsxs("div",{style:{display:"flex",gap:6,marginBottom:c.length?10:0},children:[r.jsx(ir,{status:a.status}),r.jsx(oi,{approval:a.approval})]}),c.length>0&&r.jsx("div",{style:{display:"grid",gap:6},children:c.slice(-2).map(u=>r.jsxs("div",{style:{background:s.mist,borderRadius:7,padding:"8px 10px",fontSize:13},children:[r.jsx("span",{style:{fontWeight:700,color:u.role==="trade"?s.gold:s.ink},children:u.author}),u.role==="trade"&&r.jsx("span",{style:{...N,fontSize:9,color:s.gold,marginLeft:5},children:"trade"}),r.jsxs("span",{style:{color:s.taupe},children:[" · ",Dt(u.ts)]}),r.jsx("div",{style:{marginTop:3,color:s.ink},children:r.jsx(ya,{text:u.text,highlight:e})})]},u.id))})]},a.id)})}),r.jsx("div",{style:{display:"flex",justifyContent:"flex-end",marginTop:14},children:r.jsx(I,{kind:"ghost",onClick:i,children:"Close"})})]})})}function bm({projects:e,tasks:t,jobTasks,authEmail,onOpenAttention,onWorkCenter,onOpenJob:n,onAllJobs:i,onNewJob:o,onDirectory:l,onEmail:a,onSettings:c,onStatusChange:u,loadPhoto:m,userName:w,onMentions:h,teamMembers:f=[],onOpenMyTask:x,onDeleteJob:odj}){const attention=useDashboardAttention(e,jobTasks,authEmail,f),j=We(),[E,T]=z.useState("Active"),p=C=>{const R=t.filter(A=>A.project===C);return{total:R.length,open:R.filter(A=>A.status!=="Done").length,rej:R.filter(A=>A.approval==="Rejected").length,done:R.filter(A=>A.status==="Done").length,approved:R.filter(A=>A.approval==="Approved").length,overdue:R.filter(A=>A.status!=="Done"&&A.dueDate&&A.dueDate<Ve()).length}},d={open:t.filter(C=>C.status!=="Done").length,rej:t.filter(C=>C.approval==="Rejected").length,over:t.filter(C=>C.status!=="Done"&&C.dueDate&&C.dueDate<Ve()).length},g=[...e].sort((C,R)=>R.createdAt-C.createdAt),y=E==="All"?g:g.filter(C=>C.status===(E==="Closed"?"Closed":"Active")),S=["Active","Closed"],v={Active:s.sage,Closed:s.taupe},k=w?t.filter(C=>(C.mentions||[]).some(R=>R.toLowerCase()===w.toLowerCase())):[];return r.jsxs("div",{className:"mobTopPad jobs-dashboard",style:{padding:"28px clamp(16px,4vw,40px)",maxWidth:1200,margin:"0 auto"},children:[r.jsxs("div",{style:{marginBottom:14},children:[r.jsxs("div",{style:{display:"flex",alignItems:"flex-end",gap:10,flexWrap:"wrap"},children:[r.jsx("h1",{style:{...te,fontSize:28,fontWeight:600,margin:0,flex:1},children:"Projects"}),r.jsx(I,{kind:"ghost",onClick:onWorkCenter,children:"Work Center"}),r.jsx(I,{kind:"ghost",onClick:a,style:{fontSize:13},children:"✉ Email trades"}),r.jsx(I,{onClick:o,children:"+ New job"})]}),r.jsx("p",{style:{fontSize:13.5,color:s.taupe,margin:"4px 0 0"},children:"Manage active jobs, tasks, and trade follow-up."})]}),r.jsx(DashboardAttentionSummary,{attention,activeOnly:true,onOpenWork:onWorkCenter}),k.length>0&&r.jsxs("div",{onClick:h,style:{marginBottom:14,padding:"12px 16px",background:"#FFFBF0",border:`1.5px solid ${s.gold}`,borderRadius:10,cursor:"pointer",display:"flex",alignItems:"center",gap:12},children:[r.jsx("span",{style:{fontSize:18},children:"🔔"}),r.jsxs("div",{style:{flex:1},children:[r.jsxs("div",{style:{fontWeight:700,fontSize:13,color:s.ink},children:["You've been mentioned in ",k.length," task",k.length!==1?"s":""]}),r.jsxs("div",{style:{fontSize:12,color:s.taupe,marginTop:2},children:[k.slice(0,3).map(C=>C.description).join(" · "),k.length>3?"…":""]})]}),r.jsx("span",{style:{...N,fontSize:11,color:s.gold,fontWeight:700},children:"View →"})]}),r.jsx("div",{style:{display:"flex",gap:0,border:`1px solid ${s.line}`,borderRadius:8,overflow:"hidden",width:"fit-content",marginBottom:14},children:["Active","Closed","All"].map(C=>r.jsxs("button",{onClick:()=>T(C),style:{background:E===C?s.ink:"#fff",color:E===C?"#fff":s.ink,padding:"9px 16px",fontSize:13,fontWeight:600,border:"none",borderRadius:0},children:[C," ",r.jsxs("span",{style:{opacity:.6,fontWeight:400},children:["(",C==="All"?e.length:e.filter(R=>R.status===C).length,")"]})]},C))}),y.length===0&&r.jsx("div",{style:{padding:40,textAlign:"center",color:s.taupe,background:s.card,borderRadius:12,border:`1px dashed ${s.line}`},children:E==="Closed"?"No closed jobs.":"No jobs yet. Create your first job to start a snag list."}),r.jsx("div",{style:{display:"grid",gap:10,gridTemplateColumns:"repeat(auto-fill,minmax(min(285px,100%),1fr))"},children:y.map(C=>{const R=p(C.name),A=R.total?Math.round(R.done/R.total*100):0,M=R.total?Math.round(R.approved/R.total*100):0,H=v[C.status]||s.taupe;return r.jsx("div",{style:{background:s.card,border:`1px solid ${s.line}`,borderRadius:12,overflow:"hidden",opacity:C.status==="Closed"?.7:1},children:r.jsxs("div",{style:{padding:14},children:[r.jsxs("div",{style:{display:"flex",justifyContent:"space-between",gap:8,marginBottom:3},children:[r.jsx("div",{style:{...te,fontSize:19,fontWeight:600,lineHeight:1.15,cursor:"pointer",flex:1},onClick:()=>n(C.name),children:C.name}),r.jsxs("div",{style:{display:"flex",gap:5,alignItems:"center",flexShrink:0},children:[r.jsx("select",{value:C.status,onClick:J=>J.stopPropagation(),onChange:J=>{J.stopPropagation(),u(C,J.target.value)},style:{fontSize:11,fontWeight:700,color:H,border:`1.5px solid ${H}`,borderRadius:6,padding:"3px 7px",background:"#fff",cursor:"pointer",height:"fit-content"},children:S.map(J=>r.jsx("option",{value:J,children:J},J))}),odj&&r.jsx("button",{onClick:J=>{J.stopPropagation(),window.confirm(`Delete "${C.name}"? This removes it from your job list and can't be undone.`)&&odj(C.id)},title:"Delete job",style:{background:"none",border:"none",color:s.stone,fontSize:15,cursor:"pointer",padding:"2px 4px",lineHeight:1},children:"×"})]})]}),r.jsxs("div",{style:{fontSize:12.5,color:s.taupe,margin:"3px 0 10px",cursor:"pointer"},onClick:()=>n(C.name),children:[[C.client,C.address].filter(Boolean).join(" · ")||"—",C.siteContact&&r.jsxs("span",{style:{fontSize:11.5},children:[" · ",C.siteContact,C.sitePhone?" · "+C.sitePhone:""]})]}),r.jsx("div",{style:{height:6,background:s.mist,borderRadius:4,overflow:"hidden",marginBottom:9,cursor:"pointer"},onClick:()=>n(C.name),children:r.jsx("div",{style:{width:A+"%",height:"100%",background:A===100?s.sage:j.accentColor||s.gold}})}),r.jsxs("div",{style:{display:"flex",gap:12,fontSize:13,flexWrap:"wrap",cursor:"pointer"},onClick:()=>n(C.name),children:[r.jsxs("span",{children:[r.jsx("b",{children:R.open})," open"]}),R.rej>0&&r.jsxs("span",{style:{color:s.rust,fontWeight:700},children:[R.rej," rejected"]}),R.overdue>0&&r.jsxs("span",{style:{color:s.rust,fontWeight:700},children:[R.overdue," overdue"]}),r.jsxs("span",{style:{color:s.taupe},children:[A,"% done · ",M,"% approved"]})]}),r.jsx(JobCardAttention,{job:C,pending:attention.pendingByJob.get(C.id),openTasks:attention.tasksByJob.get(C.id),today:attention.today,loading:attention.loading,failed:attention.failedJobs.has(C.id),onOpen:onOpenAttention})]})},C.id)})})]})}function kl({label:e,value:t,color:n}){return r.jsxs("div",{style:{background:s.card,border:`1px solid ${s.line}`,borderRadius:12,padding:"12px 15px"},children:[r.jsx("div",{style:{...te,fontSize:32,fontWeight:600,color:n,lineHeight:1},children:t}),r.jsx("div",{style:{...N,fontSize:10,color:s.taupe,marginTop:4,fontWeight:600},children:e})]})}function zm({project:e,jobLabel:t,onBack:n,onQR:i,onEmailAll:o,onEdit:l}){return r.jsxs("div",{className:"mobHdrPad",style:{background:s.card,borderBottom:`1px solid ${s.line}`,padding:"9px 16px",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"},children:[r.jsx("button",{onClick:n,style:{background:"transparent",border:`1px solid ${s.line}`,padding:"8px 11px",fontSize:13,borderRadius:8},children:"← Jobs"}),r.jsxs("div",{className:"mobHdrTitle",style:{flex:1,minWidth:0},children:[r.jsx("div",{style:{...te,fontSize:20,fontWeight:600,overflowWrap:"break-word"},children:t}),e&&r.jsx("div",{style:{fontSize:12,color:s.taupe},children:[e.client,e.address,e.siteContact&&"Site contact: "+e.siteContact+(e.sitePhone?" · "+e.sitePhone:"")].filter(Boolean).join(" · ")})]}),l&&r.jsx(I,{kind:"ghost",onClick:l,style:{fontSize:13,marginLeft:"auto"},children:"✏ Edit job"})]})}const Em=[{key:"snag",label:"Snag List"},{key:"scope",label:"Scope of Work"},{key:"tasks",label:"Tasks"},{key:"specs",label:"Specs & Drawings"}];function Tm({active:e,onChange:t}){const i=We().accentColor||s.gold;return r.jsx("div",{style:{background:s.card,borderBottom:`1px solid ${s.line}`,padding:"0 16px",display:"flex",gap:4,overflowX:"auto"},children:Em.map(o=>r.jsx("button",{onClick:()=>t(o.key),style:{background:"transparent",border:"none",borderBottom:e===o.key?`2.5px solid ${i}`:"2.5px solid transparent",color:e===o.key?s.ink:s.taupe,fontWeight:e===o.key?700:500,fontSize:14,padding:"12px 14px",whiteSpace:"nowrap",cursor:"pointer"},children:o.label},o.key))})}function SnagSidebar({label,navOpen,children,footer,lastSync}) {
+function Sp(e){const t=/@([\w\s.'-]+?)(?=\s|$|[^a-zA-Z0-9\s.'-])/g,n=[];let i;for(;(i=t.exec(e))!==null;)n.push(i[1].trim());return n}jn.forwardRef(function({onSubmit:t,placeholder:n,mentionables:i,style:o={}},l){const[a,c]=z.useState(""),[u,m]=z.useState(!1),[w,h]=z.useState([]),[f,x]=z.useState(-1),j=z.useRef();jn.useImperativeHandle(l,()=>({submit:()=>{a.trim()&&t&&(t(a),c(""))},clear:()=>c(""),get value(){return a}}));const E=d=>{const g=d.target.value;c(g);const y=d.target.selectionStart,S=g.slice(0,y),v=S.lastIndexOf("@");if(v>=0&&(v===0||/\s/.test(S[v-1]))){const k=S.slice(v+1).toLowerCase(),C=(i||[]).filter(R=>R.toLowerCase().includes(k)).slice(0,8);h(C),x(v),m(C.length>0)}else m(!1)},T=d=>{const g=j.current.selectionStart,y=a.slice(0,f),S=a.slice(g),v=y+"@"+d+" "+S;c(v),m(!1),setTimeout(()=>{j.current.focus();const k=y.length+d.length+2;j.current.setSelectionRange(k,k)},0)},p=d=>{d.key==="Enter"&&!d.shiftKey&&!u&&(d.preventDefault(),a.trim()&&t&&(t(a),c(""))),d.key==="Escape"&&m(!1)};return r.jsxs("div",{style:{flex:1,position:"relative"},children:[r.jsx("textarea",{ref:j,value:a,onChange:E,onKeyDown:p,placeholder:n,rows:2,style:{width:"100%",resize:"vertical",boxSizing:"border-box",padding:"9px 12px",fontSize:14,borderRadius:8,border:`1px solid ${s.line}`,lineHeight:1.5,...o}}),u&&r.jsx("div",{style:{position:"absolute",bottom:"calc(100% + 4px)",left:0,background:"#fff",border:`1px solid ${s.line}`,borderRadius:9,boxShadow:"0 4px 16px rgba(0,0,0,0.12)",zIndex:99,minWidth:200,overflow:"hidden"},children:w.map(d=>r.jsxs("div",{onMouseDown:g=>{g.preventDefault(),T(d)},style:{padding:"9px 14px",fontSize:13.5,cursor:"pointer",borderBottom:`1px solid ${s.line}`},onMouseEnter:g=>g.currentTarget.style.background=s.mist,onMouseLeave:g=>g.currentTarget.style.background="transparent",children:[r.jsx("span",{style:{color:s.gold,fontWeight:700},children:"@"}),d]},d))})]})});function ya({text:e,highlight:t}){if(!e)return null;const n=e.split(/(@[\w\s.'-]+)/g);return r.jsx(r.Fragment,{children:n.map((i,o)=>{if(i.startsWith("@")){const l=i.slice(1).trim(),a=t&&t.toLowerCase()===l.toLowerCase();return r.jsx("span",{style:{color:s.gold,fontWeight:700,background:a?"#FFF3D6":void 0,borderRadius:3,padding:a?"0 2px":void 0},children:i},o)}return r.jsx("span",{children:i},o)})})}function je({children:e,onClose:t,wide:n,xwide:i}){const o=z.useRef();return r.jsx("div",{ref:o,className:"no-print",onMouseDown:l=>{l.target===o.current&&t()},style:{position:"fixed",inset:0,zIndex:80,background:"rgba(30,28,26,0.55)",WebkitOverflowScrolling:"touch"},children:r.jsx("div",{style:{position:"absolute",inset:0,overflowY:"auto",display:"flex",alignItems:"flex-start",justifyContent:"center",padding:"16px 8px"},children:r.jsx("div",{style:{background:s.paper,borderRadius:14,width:"100%",maxWidth:i?1160:n?980:620,boxShadow:"0 16px 48px rgba(0,0,0,0.26)",flexShrink:0,marginBottom:16},children:e})})})}function wm({headerIsLight:e=!1}){const t=We(),n=e?"rgba(0,0,0,0.5)":"rgba(255,255,255,0.7)",i=e?"rgba(0,0,0,0.15)":"rgba(255,255,255,0.2)";return r.jsx("div",{style:{fontFamily:"Raleway,system-ui,sans-serif",fontSize:16,fontWeight:400,color:n,borderLeft:`1px solid ${i}`,paddingLeft:12},children:t.name?t.name+" — SnagList":"SnagList"})}function km({userName:e,syncing:t,onSync:n,mentionCount:i,onMentions:o}){const l=We(),a=l.headerColor||s.navy,c=(()=>{const f=a.replace("#",""),x=parseInt(f.slice(0,2),16),j=parseInt(f.slice(2,4),16),E=parseInt(f.slice(4,6),16);return(x*299+j*587+E*114)/1e3>155})(),u=c?"rgba(0,0,0,0.75)":"rgba(255,255,255,0.85)",m=c?"rgba(0,0,0,0.4)":"rgba(255,255,255,0.45)",w=c?"1px solid rgba(0,0,0,0.15)":"1px solid rgba(255,255,255,0.2)",h=c?"rgba(0,0,0,0.06)":"rgba(255,255,255,0.1)";return r.jsxs("div",{style:{background:a,borderBottom:`1px solid ${c?s.line:s.navyLight}`,padding:"10px 16px",display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"},children:[r.jsx(Br,{size:28,darkBg:!c}),r.jsx(wm,{headerIsLight:c}),r.jsx("div",{style:{flex:1}}),r.jsxs("div",{style:{textAlign:"right",fontSize:13,color:u,fontWeight:500},children:[e,r.jsx("div",{style:{...N,fontSize:10,color:m},children:"Team"})]}),r.jsxs("button",{onClick:o,style:{position:"relative",background:i>0?l.accentColor||s.taupe:h,color:i>0?"#fff":u,padding:"9px 11px",fontSize:16,border:i>0?"none":w,borderRadius:8,cursor:"pointer"},title:"Mentions",children:["🔔",i>0&&r.jsx("span",{style:{position:"absolute",top:-5,right:-5,background:s.rust,color:"#fff",borderRadius:"50%",width:18,height:18,fontSize:10,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",lineHeight:1},children:i>9?"9+":i})]}),r.jsx("button",{onClick:n,style:{background:h,color:u,padding:"9px 11px",fontSize:13,border:w,borderRadius:8},children:t?"Syncing…":"⟳"})]})}function Cm({userName:e,tasks:t,onOpenTask:n,onClose:i}){const o=t.filter(a=>(a.mentions||[]).some(c=>c.toLowerCase()===(e==null?void 0:e.toLowerCase()))),l=a=>(a.comments||[]).filter(c=>(c.text||"").toLowerCase().includes("@"+(e==null?void 0:e.toLowerCase())));return r.jsx(je,{onClose:i,wide:!0,children:r.jsxs("div",{style:{padding:20},children:[r.jsxs("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16},children:[r.jsxs("div",{children:[r.jsx("h2",{style:{...te,fontSize:26,margin:"0 0 2px"},children:"🔔 Mentions"}),r.jsx("div",{style:{fontSize:13,color:s.taupe},children:"Tasks where you've been mentioned"})]}),r.jsx("button",{onClick:i,style:{background:"transparent",border:"none",fontSize:22,color:s.taupe,cursor:"pointer"},children:"×"})]}),o.length===0?r.jsxs("div",{style:{padding:40,textAlign:"center",color:s.taupe,background:s.mist,borderRadius:12},children:["No mentions yet. Teammates and trades can @",e," in comments to notify you."]}):r.jsx("div",{style:{display:"grid",gap:10},children:o.map(a=>{const c=l(a);return r.jsxs("div",{onClick:()=>n(a.id),style:{background:"#fff",border:`1px solid ${s.line}`,borderLeft:`4px solid ${s.gold}`,borderRadius:10,padding:"13px 15px",cursor:"pointer"},children:[r.jsxs("div",{style:{fontSize:11.5,color:s.taupe,marginBottom:4,fontWeight:600},children:[a.project," · ",a.area]}),r.jsx("div",{style:{fontWeight:700,fontSize:14,marginBottom:8},children:a.description}),r.jsxs("div",{style:{display:"flex",gap:6,marginBottom:c.length?10:0},children:[r.jsx(ir,{status:a.status}),r.jsx(oi,{approval:a.approval})]}),c.length>0&&r.jsx("div",{style:{display:"grid",gap:6},children:c.slice(-2).map(u=>r.jsxs("div",{style:{background:s.mist,borderRadius:7,padding:"8px 10px",fontSize:13},children:[r.jsx("span",{style:{fontWeight:700,color:u.role==="trade"?s.gold:s.ink},children:u.author}),u.role==="trade"&&r.jsx("span",{style:{...N,fontSize:9,color:s.gold,marginLeft:5},children:"trade"}),r.jsxs("span",{style:{color:s.taupe},children:[" · ",Dt(u.ts)]}),r.jsx("div",{style:{marginTop:3,color:s.ink},children:r.jsx(ya,{text:u.text,highlight:e})})]},u.id))})]},a.id)})}),r.jsx("div",{style:{display:"flex",justifyContent:"flex-end",marginTop:14},children:r.jsx(I,{kind:"ghost",onClick:i,children:"Close"})})]})})}function bm({projects:e,tasks:t,jobTasks,authEmail,onOpenAttention,onOpenNotification,onWorkCenter,onOpenJob:n,onAllJobs:i,onNewJob:o,onDirectory:l,onEmail:a,onSettings:c,onStatusChange:u,loadPhoto:m,userName:w,onMentions:h,teamMembers:f=[],onOpenMyTask:x,onDeleteJob:odj}){const attention=useDashboardAttention(e,jobTasks,authEmail,f),j=We(),[E,T]=z.useState("Active"),p=C=>{const R=t.filter(A=>A.project===C);return{total:R.length,open:R.filter(A=>A.status!=="Done").length,rej:R.filter(A=>A.approval==="Rejected").length,done:R.filter(A=>A.status==="Done").length,approved:R.filter(A=>A.approval==="Approved").length,overdue:R.filter(A=>A.status!=="Done"&&A.dueDate&&A.dueDate<Ve()).length}},d={open:t.filter(C=>C.status!=="Done").length,rej:t.filter(C=>C.approval==="Rejected").length,over:t.filter(C=>C.status!=="Done"&&C.dueDate&&C.dueDate<Ve()).length},g=[...e].sort((C,R)=>R.createdAt-C.createdAt),y=E==="All"?g:g.filter(C=>C.status===(E==="Closed"?"Closed":"Active")),S=["Active","Closed"],v={Active:s.sage,Closed:s.taupe},k=w?t.filter(C=>(C.mentions||[]).some(R=>R.toLowerCase()===w.toLowerCase())):[];return r.jsxs("div",{className:"mobTopPad jobs-dashboard",style:{padding:"28px clamp(16px,4vw,40px)",maxWidth:1200,margin:"0 auto"},children:[r.jsxs("div",{style:{marginBottom:14},children:[r.jsxs("div",{style:{display:"flex",alignItems:"flex-end",gap:10,flexWrap:"wrap"},children:[r.jsx("h1",{style:{...te,fontSize:28,fontWeight:600,margin:0,flex:1},children:"Projects"}),authEmail.toLowerCase().endsWith("@mitchellconstructionco.net")&&r.jsx(SnagNotificationBell,{onOpenItem:onOpenNotification}),r.jsx(I,{kind:"ghost",onClick:onWorkCenter,children:"Work Center"}),r.jsx(I,{kind:"ghost",onClick:a,style:{fontSize:13},children:"✉ Email trades"}),r.jsx(I,{onClick:o,children:"+ New job"})]}),r.jsx("p",{style:{fontSize:13.5,color:s.taupe,margin:"4px 0 0"},children:"Manage active jobs, tasks, and trade follow-up."})]}),r.jsx(DashboardAttentionSummary,{attention,activeOnly:true,onOpenWork:onWorkCenter}),k.length>0&&r.jsxs("div",{onClick:h,style:{marginBottom:14,padding:"12px 16px",background:"#FFFBF0",border:`1.5px solid ${s.gold}`,borderRadius:10,cursor:"pointer",display:"flex",alignItems:"center",gap:12},children:[r.jsx("span",{style:{fontSize:18},children:"🔔"}),r.jsxs("div",{style:{flex:1},children:[r.jsxs("div",{style:{fontWeight:700,fontSize:13,color:s.ink},children:["You've been mentioned in ",k.length," task",k.length!==1?"s":""]}),r.jsxs("div",{style:{fontSize:12,color:s.taupe,marginTop:2},children:[k.slice(0,3).map(C=>C.description).join(" · "),k.length>3?"…":""]})]}),r.jsx("span",{style:{...N,fontSize:11,color:s.gold,fontWeight:700},children:"View →"})]}),r.jsx("div",{style:{display:"flex",gap:0,border:`1px solid ${s.line}`,borderRadius:8,overflow:"hidden",width:"fit-content",marginBottom:14},children:["Active","Closed","All"].map(C=>r.jsxs("button",{onClick:()=>T(C),style:{background:E===C?s.ink:"#fff",color:E===C?"#fff":s.ink,padding:"9px 16px",fontSize:13,fontWeight:600,border:"none",borderRadius:0},children:[C," ",r.jsxs("span",{style:{opacity:.6,fontWeight:400},children:["(",C==="All"?e.length:e.filter(R=>R.status===C).length,")"]})]},C))}),y.length===0&&r.jsx("div",{style:{padding:40,textAlign:"center",color:s.taupe,background:s.card,borderRadius:12,border:`1px dashed ${s.line}`},children:E==="Closed"?"No closed jobs.":"No jobs yet. Create your first job to start a snag list."}),r.jsx("div",{style:{display:"grid",gap:10,gridTemplateColumns:"repeat(auto-fill,minmax(min(285px,100%),1fr))"},children:y.map(C=>{const R=p(C.name),A=R.total?Math.round(R.done/R.total*100):0,M=R.total?Math.round(R.approved/R.total*100):0,H=v[C.status]||s.taupe;return r.jsx("div",{style:{background:s.card,border:`1px solid ${s.line}`,borderRadius:12,overflow:"hidden",opacity:C.status==="Closed"?.7:1},children:r.jsxs("div",{style:{padding:14},children:[r.jsxs("div",{style:{display:"flex",justifyContent:"space-between",gap:8,marginBottom:3},children:[r.jsx("div",{style:{...te,fontSize:19,fontWeight:600,lineHeight:1.15,cursor:"pointer",flex:1},onClick:()=>n(C.name),children:C.name}),r.jsxs("div",{style:{display:"flex",gap:5,alignItems:"center",flexShrink:0},children:[r.jsx("select",{value:C.status,onClick:J=>J.stopPropagation(),onChange:J=>{J.stopPropagation(),u(C,J.target.value)},style:{fontSize:11,fontWeight:700,color:H,border:`1.5px solid ${H}`,borderRadius:6,padding:"3px 7px",background:"#fff",cursor:"pointer",height:"fit-content"},children:S.map(J=>r.jsx("option",{value:J,children:J},J))}),odj&&r.jsx("button",{onClick:J=>{J.stopPropagation(),window.confirm(`Delete "${C.name}"? This removes it from your job list and can't be undone.`)&&odj(C.id)},title:"Delete job",style:{background:"none",border:"none",color:s.stone,fontSize:15,cursor:"pointer",padding:"2px 4px",lineHeight:1},children:"×"})]})]}),r.jsxs("div",{style:{fontSize:12.5,color:s.taupe,margin:"3px 0 10px",cursor:"pointer"},onClick:()=>n(C.name),children:[[C.client,C.address].filter(Boolean).join(" · ")||"—",C.siteContact&&r.jsxs("span",{style:{fontSize:11.5},children:[" · ",C.siteContact,C.sitePhone?" · "+C.sitePhone:""]})]}),r.jsx("div",{style:{height:6,background:s.mist,borderRadius:4,overflow:"hidden",marginBottom:9,cursor:"pointer"},onClick:()=>n(C.name),children:r.jsx("div",{style:{width:A+"%",height:"100%",background:A===100?s.sage:j.accentColor||s.gold}})}),r.jsxs("div",{style:{display:"flex",gap:12,fontSize:13,flexWrap:"wrap",cursor:"pointer"},onClick:()=>n(C.name),children:[r.jsxs("span",{children:[r.jsx("b",{children:R.open})," open"]}),R.rej>0&&r.jsxs("span",{style:{color:s.rust,fontWeight:700},children:[R.rej," rejected"]}),R.overdue>0&&r.jsxs("span",{style:{color:s.rust,fontWeight:700},children:[R.overdue," overdue"]}),r.jsxs("span",{style:{color:s.taupe},children:[A,"% done · ",M,"% approved"]})]}),r.jsx(JobCardAttention,{job:C,pending:attention.pendingByJob.get(C.id),openTasks:attention.tasksByJob.get(C.id),today:attention.today,loading:attention.loading,failed:attention.failedJobs.has(C.id),onOpen:onOpenAttention})]})},C.id)})})]})}function kl({label:e,value:t,color:n}){return r.jsxs("div",{style:{background:s.card,border:`1px solid ${s.line}`,borderRadius:12,padding:"12px 15px"},children:[r.jsx("div",{style:{...te,fontSize:32,fontWeight:600,color:n,lineHeight:1},children:t}),r.jsx("div",{style:{...N,fontSize:10,color:s.taupe,marginTop:4,fontWeight:600},children:e})]})}function zm({project:e,jobLabel:t,onBack:n,onQR:i,onEmailAll:o,onEdit:l}){return r.jsxs("div",{className:"mobHdrPad",style:{background:s.card,borderBottom:`1px solid ${s.line}`,padding:"9px 16px",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"},children:[r.jsx("button",{onClick:n,style:{background:"transparent",border:`1px solid ${s.line}`,padding:"8px 11px",fontSize:13,borderRadius:8},children:"← Jobs"}),r.jsxs("div",{className:"mobHdrTitle",style:{flex:1,minWidth:0},children:[r.jsx("div",{style:{...te,fontSize:20,fontWeight:600,overflowWrap:"break-word"},children:t}),e&&r.jsx("div",{style:{fontSize:12,color:s.taupe},children:[e.client,e.address,e.siteContact&&"Site contact: "+e.siteContact+(e.sitePhone?" · "+e.sitePhone:"")].filter(Boolean).join(" · ")})]}),l&&r.jsx(I,{kind:"ghost",onClick:l,style:{fontSize:13,marginLeft:"auto"},children:"✏ Edit job"})]})}const Em=[{key:"snag",label:"Snag List"},{key:"scope",label:"Scope of Work"},{key:"tasks",label:"Tasks"},{key:"specs",label:"Specs & Drawings"}];function Tm({active:e,onChange:t}){const i=We().accentColor||s.gold;return r.jsx("div",{style:{background:s.card,borderBottom:`1px solid ${s.line}`,padding:"0 16px",display:"flex",gap:4,overflowX:"auto"},children:Em.map(o=>r.jsx("button",{onClick:()=>t(o.key),style:{background:"transparent",border:"none",borderBottom:e===o.key?`2.5px solid ${i}`:"2.5px solid transparent",color:e===o.key?s.ink:s.taupe,fontWeight:e===o.key?700:500,fontSize:14,padding:"12px 14px",whiteSpace:"nowrap",cursor:"pointer"},children:o.label},o.key))})}function SnagSidebar({label,navOpen,children,footer,lastSync}) {
   return r.jsxs("nav",{
     className:"appSidebar snag-sidebar"+(navOpen?" navOpen":""),
     "aria-label":label,
@@ -2293,6 +2514,7 @@ function useDashboardAttention(projects,jobTasks,authEmail,teamMembers) {
   const [loading,setLoading]=z.useState(true);
   const [failedJobs,setFailedJobs]=z.useState(()=>new Set());
   const [retry,setRetry]=z.useState(0);
+  useSnagLiveTopics(["review"],()=>setRetry(value=>value+1));
   const jobKey=JSON.stringify(projects.map(project=>project.id));
   const today=snagAttentionDay();
   const names=new Map(teamMembers.map(member=>[member.email?.trim().toLowerCase(),member.name]));
@@ -2821,9 +3043,9 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
     return (route.kind==="drawing"?"Drawings":"Specs")+" · "+(category?.title||"Category unavailable");
   };
   const forJob = (action, fields = {}) => reviewRequest(action, {project_id: projectId, ...fields});
-  const refresh = async () => {
+  const refresh = async (background=false) => {
     const ticket = ++listRequest.current;
-    setLoading(true);
+    if(!background)setLoading(true);
     setError("");
     try {
       const result = await forJob(showDeleted?"trash":"list");
@@ -2844,6 +3066,7 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
     refresh();
     return () => { ++listRequest.current; };
   }, [projectId,showDeleted]);
+  useSnagLiveTopics(["review"],()=>{if(!lock.current)refresh(true)});
   z.useEffect(() => {
     let current = true;
     setRevisions([]);
