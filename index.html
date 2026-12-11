@@ -146,6 +146,11 @@ button.snag-sidebar-link:not([aria-current="page"]):hover { background: #efece7;
 .doc-status.released { background: #e5f2e2; color: #244d2f; }
 .doc-file { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .doc-file + .doc-field { margin-top: 17px; }
+.review-file-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:5px; }
+@media (max-width:680px) {
+  .doc-file:has(.review-file-actions) { align-items:flex-start; flex-direction:column; }
+  .review-file-actions { justify-content:flex-start; }
+}
 .doc-file > div { min-width: 0; }
 .doc-field { display: grid; gap: 5px; min-width: 0; font-size: .875rem; font-weight: 650; }
 .doc-field input, .doc-field select, .doc-field textarea, .doc-controls input { font-size: 1rem; }
@@ -883,7 +888,7 @@ function xm(e){const t=(e||"").replace("#","");if(t.length!==6)return!0;const n=
   if(e&&!internal&&!adm)return r.jsx(vm,{jobId:e,onTeamLogin:()=>{try{sessionStorage.setItem("snaglist_admin","1")}catch(_e){}setAdm(!0)}});
   return r.jsx(Sm,{openJobId:internal||adm?e:null,initialTab:internal?tab:"dashboard",initialItem:internal?params.get("item"):null})
 }/*SNAG-PUBLIC-START*/
-const SNAG_BUILD="2026-12-10.1";
+const SNAG_BUILD="2026-12-11.1";
 const SNAG_DIR_ID="__company_directory__";
 /* Clean-up: an earlier build published company names to a hidden public record. That is no longer used, so remove it. */
 async function snagRemoveDirectory(){
@@ -2968,6 +2973,8 @@ const reviewEvents = {
   reopen: "Reopened review",
   delete: "Moved to Recently Deleted",
   restore: "Restored to Document Review",
+  edit_file: "Edited review file",
+  delete_file: "Removed review file",
   release: "Released to field"
 };
 
@@ -3055,6 +3062,75 @@ function ReviewSubmission({initial, categories, members, onSave, onClose, busy, 
   });
 }
 
+function ReviewFileEditor({file,categories,busy,error,onSave,onClose}){
+  const [fileName,setFileName]=z.useState(file.fileName);
+  const [kind,setKind]=z.useState(file.kind);
+  const [categoryIds,setCategories]=z.useState(()=>fieldCategoryIds(file));
+  const [replacement,setReplacement]=z.useState(null);
+  const valid=fileName.trim()&&(kind==="plan"||(categoryIds.length&&categoryIds.every(id=>categories.some(category=>category.id===id))));
+  return r.jsx(je,{onClose:()=>!busy&&onClose(),children:r.jsxs("form",{
+    className:"doc-dialog",onSubmit:event=>{event.preventDefault();if(valid&&!busy)onSave({fileName:fileName.trim(),kind,categoryIds:kind==="plan"?[]:categoryIds},replacement)},
+    children:[
+      r.jsx("h2",{children:"Edit review file"}),
+      reviewField("File name",r.jsx("input",{value:fileName,required:true,maxLength:255,disabled:busy,autoFocus:true,onChange:event=>setFileName(event.target.value)})),
+      reviewField("File type",r.jsx("select",{value:kind,disabled:busy,onChange:event=>setKind(event.target.value),
+        children:Object.entries(reviewKinds).map(([id,label])=>r.jsx("option",{value:id,children:label},id))})),
+      kind==="plan"?r.jsx("p",{className:"doc-muted",children:"Releases to Full Plans."}):
+        r.jsx(ReviewCategoryPicker,{categories,selected:categoryIds,disabled:busy,onChange:setCategories}),
+      reviewField("Replace file (optional)",r.jsx("input",{type:"file",disabled:busy,onChange:event=>{
+        const next=event.target.files[0];
+        setReplacement(next||null);
+        if(next)setFileName(next.name);
+      }})),
+      r.jsx("p",{className:"doc-muted",children:"Saving creates a new review revision. Previously released files stay available in Specs & Drawings."}),
+      error&&r.jsx("p",{role:"alert",className:"doc-error",children:error}),
+      r.jsxs("div",{className:"doc-actions",children:[
+        r.jsx("button",{type:"button",className:"doc-btn",disabled:busy,onClick:onClose,children:"Cancel"}),
+        r.jsx("button",{type:"submit",className:"doc-btn primary",disabled:busy||!valid,children:busy?"Saving…":"Save file"})
+      ]})
+    ]
+  })});
+}
+
+function reviewPrintKind(file){
+  const type=(file.fileType||"").toLowerCase();
+  if(type==="application/pdf"||/\.pdf$/i.test(file.fileName))return "pdf";
+  if(type.startsWith("image/"))return "image";
+  if(type.startsWith("text/plain"))return "text";
+  return "";
+}
+
+async function openReviewPrint(file,printWindow){
+  const kind=reviewPrintKind(file);
+  if(!kind)throw new Error("This format needs its original app to print. Open the file and download it first.");
+  const blob=await (await fetch(file.dataUrl)).blob();
+  if(printWindow.closed)return;
+  const doc=printWindow.document;
+  doc.title=file.fileName;
+  if(kind==="pdf"){
+    const url=URL.createObjectURL(new Blob([blob],{type:"application/pdf"}));
+    printWindow.location.replace(url);
+    setTimeout(()=>URL.revokeObjectURL(url),300000);
+    return;
+  }
+  const page=doc.createElement(kind==="text"?"pre":"img");
+  if(kind==="text"){
+    page.textContent=await blob.text();
+    page.style.whiteSpace="pre-wrap";
+    doc.body.replaceChildren(page);
+  }else{
+    const url=URL.createObjectURL(blob);
+    page.alt=file.fileName;
+    page.style.cssText="display:block;max-width:100%;height:auto;margin:auto";
+    page.src=url;
+    doc.body.replaceChildren(page);
+    try{await page.decode()}
+    catch{throw new Error("This image could not be printed in this browser. Open the file to download it.")}
+    finally{setTimeout(()=>URL.revokeObjectURL(url),300000)}
+  }
+  if(!printWindow.closed){printWindow.focus();printWindow.print()}
+}
+
 function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, onRelease, onSeedCategories, initialPackage, onBack}) {
   const [packages, setPackages] = z.useState([]);
   const [showDeleted,setShowDeleted]=z.useState(false);
@@ -3066,6 +3142,8 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
   const [note, setNote] = z.useState("");
   const [form, setForm] = z.useState(null);
   const [preview, setPreview] = z.useState(null);
+  const [fileEditor,setFileEditor]=z.useState(null);
+  const [fileError,setFileError]=z.useState("");
   const [releaseOpen,setReleaseOpen]=z.useState(false);
   const [releaseError,setReleaseError]=z.useState("");
   const [loading, setLoading] = z.useState(true);
@@ -3200,10 +3278,55 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
     }
   },action==="release"?setReleaseError:setError);
 
-  const showFile = slot => run(async () => {
-    const file = await forJob("file", {package_id: active.package_id, revision: active.revision, slot});
-    setPreview(file);
+  const readFile=slot=>forJob("file",{package_id:active.package_id,revision:active.revision,slot});
+  const showFile=slot=>run(async()=>setPreview(await readFile(slot)));
+  const printFile=slot=>{
+    if(lock.current)return;
+    const printWindow=window.open("","_blank");
+    if(!printWindow){setError("Allow pop-ups for Field Management to open the print view.");return}
+    printWindow.opener=null;
+    printWindow.document.body.textContent="Preparing file for printing…";
+    return run(async()=>{
+      try{await openReviewPrint(await readFile(slot),printWindow)}
+      catch(error){if(!printWindow.closed)printWindow.close();throw error}
+    });
+  };
+  const fileRequest=(action,target,patch)=>forJob(action,{
+    package_id:target.packageId,revision:target.revision,seq:target.seq,slot:target.slot,
+    ...(patch?{file:patch}:{})
   });
+  const fileTarget=(file,slot)=>({file,slot,packageId:latest.package_id,revision:latest.revision,seq:latest.seq});
+  const saveReviewFile=(patch,replacement)=>run(async()=>{
+    if(replacement){
+      if(!replacement.size||replacement.size>25*1024*1024)throw new Error("Choose a nonempty replacement under 25 MB.");
+      const fileType=replacement.type||(/\.pdf$/i.test(replacement.name)?"application/pdf":"application/octet-stream");
+      const encoded=await vo(replacement);
+      Object.assign(patch,{fileType,dataUrl:"data:"+fileType+";base64,"+encoded.split(",")[1]});
+    }
+    const updated=await fileRequest("edit_file",fileEditor,patch);
+    merge(updated);setFileEditor(null);setViewRevision(null);setFilter("all");
+    setFeedback("File saved in a new review revision.");
+  },setFileError);
+  const deleteReviewFile=(file,slot)=>{
+    const last=active.files.length===1;
+    const confirmation=last
+      ?"This is the last file. Move the package to Recently Deleted? Previously released files stay in Specs & Drawings."
+      :"Remove this file from the current package? A new revision will keep the earlier file in review history. Previously released files stay in Specs & Drawings.";
+    if(!window.confirm(confirmation))return;
+    const target=fileTarget(file,slot);
+    return run(async()=>{
+      const updated=await fileRequest("delete_file",target);
+      if(updated.deleted_at){
+        setPackages(list=>list.filter(item=>item.package_id!==updated.package_id));
+        select(null);
+        setFeedback("The package moved to Recently Deleted.");
+        onBack?.();
+      }else{
+        merge(updated);setViewRevision(null);setFilter("all");
+        setFeedback("File removed in a new review revision.");
+      }
+    });
+  };
   const visible = packages.filter(item => {
     if (filter === "mine" && (item.reviewer?.toLowerCase() !== authEmail.toLowerCase() || item.status !== "in_review")) return false;
     if (filter !== "all" && filter !== "mine" && filter !== item.status) return false;
@@ -3276,7 +3399,12 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
         active.files.map((file, slot) => r.jsxs("div", {className: "doc-file", children: [
           r.jsxs("div", {children: [r.jsx("strong", {children: file.fileName}),
             r.jsx("div", {className: "doc-muted", children: destination(file,slot)})]}),
-          r.jsx("button", {className: "doc-btn", onClick: () => showFile(slot), disabled: busy, children: "Open file"})
+          r.jsxs("div",{className:"review-file-actions",children:[
+            r.jsx("button",{type:"button",className:"doc-btn",onClick:()=>showFile(slot),disabled:busy,children:"Open file"}),
+            isLatest&&r.jsx("button",{type:"button",className:"doc-btn",onClick:()=>{setFileError("");setFileEditor(fileTarget(file,slot))},disabled:busy,children:"Edit"}),
+            reviewPrintKind(file)&&r.jsx("button",{type:"button",className:"doc-btn",onClick:()=>printFile(slot),disabled:busy,children:"Print"}),
+            isLatest&&r.jsx("button",{type:"button",className:"doc-btn review-delete",onClick:()=>deleteReviewFile(file,slot),disabled:busy,children:"Delete"})
+          ]})
         ]}, slot)),
         canComment && reviewField("Review note", r.jsx("textarea", {
           rows: 3, maxLength: 4000, placeholder: "Include the sheet or page number when it helps.", value: note, onChange: e => setNote(e.target.value)
@@ -3305,6 +3433,7 @@ function DocumentReview({project, categories, teamMembers, authEmail, onSpecs, o
     form && r.jsx(ReviewSubmission, {initial: form.initial, categories, members, onSave: submit,
       onClose: () => setForm(null), busy, error: formError}),
     releaseOpen&&latest&&r.jsx(ReviewReleaseDialog,{key:latest.package_id+"/"+latest.revision,revision:latest,categories,busy,error:releaseError,onClose:()=>setReleaseOpen(false),onRelease:destinations=>change("release",destinations)}),
+    fileEditor&&r.jsx(ReviewFileEditor,{file:fileEditor.file,categories,busy,error:fileError,onSave:saveReviewFile,onClose:()=>setFileEditor(null)}),
     preview && r.jsx(No, {file: preview, fullScreen:true,onClose: () => setPreview(null)})
   ]});
 }
